@@ -352,9 +352,9 @@ msgstr "Näherungskarte"
 
 #: extension/prefs.js:250
 msgid ""
-"Show the batteries and a Connect button when you open the case near this "
-"computer, while the AirPods are not connected here"
-msgstr "Akkustände und eine Schaltfläche »Verbinden« anzeigen, wenn Sie das Ladecase in der Nähe dieses Computers öffnen und die AirPods nicht mit ihm verbunden sind"
+"Show the batteries when you open the case near this computer, with a Connect "
+"button if the AirPods are not connected here"
+msgstr "Akkustände anzeigen, wenn Sie das Ladecase in der Nähe dieses Computers öffnen, mit einer Schaltfläche »Verbinden«, falls die AirPods nicht mit ihm verbunden sind"
 
 #: extension/prefs.js:255
 msgid "Notifications"

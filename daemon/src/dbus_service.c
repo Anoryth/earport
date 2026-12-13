@@ -31,6 +31,7 @@ static const gchar introspection_xml[] =
     "    <property name='ConversationalAwareness' type='b' access='read'/>"
     "    <property name='LeftInEar' type='b' access='read'/>"
     "    <property name='RightInEar' type='b' access='read'/>"
+    "    <property name='InCase' type='b' access='read'/>"
     "    <property name='AdaptiveNoiseLevel' type='i' access='read'/>"
     "    <property name='EarPauseMode' type='i' access='read'/>"
     "    <property name='ListeningModeOff' type='b' access='read'/>"
@@ -321,6 +322,9 @@ static GVariant *get_property(GDBusConnection *connection G_GNUC_UNUSED,
         result = g_variant_new_boolean(state->ear_detection.left_in_ear);
     } else if (g_strcmp0(property_name, "RightInEar") == 0) {
         result = g_variant_new_boolean(state->ear_detection.right_in_ear);
+    } else if (g_strcmp0(property_name, "InCase") == 0) {
+        /* Both pods in the case and still connected: the lid is open */
+        result = g_variant_new_boolean(state->ear_detection.both_in_case);
     } else if (g_strcmp0(property_name, "AdaptiveNoiseLevel") == 0) {
         result = g_variant_new_int32(state->adaptive_noise_level);
     } else if (g_strcmp0(property_name, "EarPauseMode") == 0) {
@@ -368,8 +372,10 @@ static GVariant *get_property(GDBusConnection *connection G_GNUC_UNUSED,
                                   g_variant_new_string(state->nearby_name ? state->nearby_name : "AirPods"));
             g_variant_builder_add(&builder, "{sv}", "Headphones",
                                   g_variant_new_boolean(state->nearby_headphones));
-            g_variant_builder_add(&builder, "{sv}", "LidOpen",
-                                  g_variant_new_boolean(state->nearby_lid_open));
+            /* Left out when no pod is in the case: unknown */
+            if (state->nearby_in_case)
+                g_variant_builder_add(&builder, "{sv}", "LidOpen",
+                                      g_variant_new_boolean(state->nearby_lid_open));
         }
         result = g_variant_builder_end(&builder);
     } else if (g_strcmp0(property_name, "Settings") == 0) {

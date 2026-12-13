@@ -33,6 +33,7 @@ export const AirPodsInterface = `
     <property name="ConversationalAwareness" type="b" access="read"/>
     <property name="LeftInEar" type="b" access="read"/>
     <property name="RightInEar" type="b" access="read"/>
+    <property name="InCase" type="b" access="read"/>
     <property name="AdaptiveNoiseLevel" type="i" access="read"/>
     <property name="EarPauseMode" type="i" access="read"/>
     <property name="ListeningModeOff" type="b" access="read"/>

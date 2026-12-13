@@ -26,7 +26,7 @@ static void test_parse(void)
     g_assert_true(proximity_parse(advert_music, sizeof(advert_music), &info));
     g_assert_cmpuint(info.model, ==, 0x2420);
     g_assert_true(info.in_ear);
-    g_assert_false(info.both_in_case);
+    g_assert_false(info.in_case);
     g_assert_cmpuint(info.connection_state, ==, PROXIMITY_CONN_MUSIC);
 
     /* One pod out (status 0x09, also captured): still in an ear */
@@ -35,18 +35,27 @@ static void test_parse(void)
     one_out[5] = 0x09;
     g_assert_true(proximity_parse(one_out, sizeof(one_out), &info));
     g_assert_true(info.in_ear);
-    g_assert_false(info.lid_open);
+    g_assert_false(info.in_case);
 
-    /* In the case, lid open then closed (lid bytes captured 22/11) */
-    uint8_t in_case[sizeof(advert_music)];
-    memcpy(in_case, advert_music, sizeof(in_case));
-    in_case[5] = 0x35;
-    in_case[8] = 0x5a;
-    g_assert_true(proximity_parse(in_case, sizeof(in_case), &info));
-    g_assert_true(info.lid_open);
-    in_case[8] = 0x52;
-    g_assert_true(proximity_parse(in_case, sizeof(in_case), &info));
-    g_assert_false(info.lid_open);
+    /* Both in the case, opened and closed twice: status and lid bytes as
+     * captured, from either pod */
+    static const struct {
+        uint8_t status, lid;
+        bool open;
+    } lids[] = {
+        { 0x35, 0x51, true }, { 0x34, 0x59, false },
+        { 0x34, 0x52, true }, { 0x55, 0x51, true },
+        { 0x35, 0x5a, false }, { 0x55, 0x59, false },
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(lids); i++) {
+        uint8_t in_case[sizeof(advert_music)];
+        memcpy(in_case, advert_music, sizeof(in_case));
+        in_case[5] = lids[i].status;
+        in_case[8] = lids[i].lid;
+        g_assert_true(proximity_parse(in_case, sizeof(in_case), &info));
+        g_assert_true(info.in_case);
+        g_assert_cmpint(info.lid_open, ==, lids[i].open);
+    }
 
     /* Not a proximity advert, pairing mode, too short */
     uint8_t other_type[sizeof(advert_music)];
@@ -209,7 +218,10 @@ static void test_decrypt_case(void)
 
     /* Another case, or noise: rejected */
     g_assert_false(proximity_decrypt_case(other_key, advert, sizeof(advert), &level, &charging));
-    plain[9] = 0x01;
+    plain[9] = 0x0E;   /* Lid just moved */
+    aes128_encrypt_block(key, plain, advert + 7);
+    g_assert_true(proximity_decrypt_case(key, advert, sizeof(advert), &level, &charging));
+    plain[10] = 0x01;
     aes128_encrypt_block(key, plain, advert + 7);
     g_assert_false(proximity_decrypt_case(key, advert, sizeof(advert), &level, &charging));
 

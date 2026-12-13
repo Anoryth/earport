@@ -3,8 +3,11 @@
  * SPDX-FileCopyrightText: 2024 EarPort Contributors
  *
  * Proximity card, as on an iPhone: opening the AirPods' case near this
- * computer, while they are not connected here, shows their batteries and a
- * Connect button. The idea comes from the OscarHickman/earport fork.
+ * computer shows their batteries, and a Connect button while they are not
+ * connected here. The idea comes from the OscarHickman/earport fork.
+ *
+ * Connected here, they drop once the lid closes: both pods in the case and
+ * still connected after a while means that it is open.
  *
  * The daemon scans in bursts (every 10 s while the computer is in use), so
  * the card comes up to 10 s after the lid opens: scanning all the time would
@@ -25,6 +28,8 @@ import {BatteryIndicator, showNearbyLevels} from './batteryIndicator.js';
 const SHOWN_S = 12;
 /* Not again sooner, should the lid open and close in a row */
 const AGAIN_S = 25;
+/* They tell about 5 s after the lid closes: longer than putting them away */
+const OPEN_HERE_S = 10;
 const BOTTOM_MARGIN = 64;
 const FADE_MS = 200;
 
@@ -36,23 +41,45 @@ export class ProximityCard {
         this._chargingIcon = chargingIcon;
         this._onConnect = onConnect;
         this._card = null;
-        this._wasOpen = false;
+        this._mayOpen = true;
         this._shownUs = 0;
         this._timeoutId = 0;
+        this._here = null;
+        this._openHereId = 0;
     }
 
-    /* nearby: the NearbyBattery property; connected: the AirPods are
-     * connected here */
-    update(nearby, connected) {
-        const open = !connected && nearby.LidOpen === true && nearby.Left !== undefined;
-        if (open && !this._wasOpen && !this._card &&
-            this._settings.get_boolean('proximity-card') &&
-            GLib.get_monotonic_time() - this._shownUs > AGAIN_S * GLib.USEC_PER_SEC)
-            this._show();
-        this._wasOpen = open;
+    /* nearby: the NearbyBattery property; here: the same for the AirPods
+     * connected here, with InCase (both pods), null if they are not */
+    update(nearby, here) {
+        const wasInCase = this._here?.InCase ?? false;
+        this._here = here;
+        if (!here?.InCase)
+            this._stopOpenHere();
 
-        if (!this._card)
+        if (here) {
+            if (here.InCase && !wasInCase) {
+                this._openHereId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, OPEN_HERE_S, () => {
+                    this._openHereId = 0;
+                    this._maybeShow();
+                    this._fill(this._here);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+            /* Shown before they connected: stays until they leave the case */
+            if (wasInCase && !here.InCase)
+                this._hide();
+            else
+                this._fill(here);
             return;
+        }
+
+        const open = nearby.LidOpen === true && nearby.Left !== undefined;
+        if (open && this._mayOpen)
+            this._maybeShow();
+        /* Opened: closed or out of sight before. Seen out of the case (no
+         * LidOpen), the AirPods are being put away. */
+        this._mayOpen = nearby.Left === undefined || nearby.LidOpen === false;
+
         if (open)
             this._fill(nearby);
         else
@@ -61,8 +88,15 @@ export class ProximityCard {
 
     destroy() {
         this._stopTimeout();
+        this._stopOpenHere();
         this._card?.destroy();
         this._card = null;
+    }
+
+    _maybeShow() {
+        if (!this._card && this._settings.get_boolean('proximity-card') &&
+            GLib.get_monotonic_time() - this._shownUs > AGAIN_S * GLib.USEC_PER_SEC)
+            this._show();
     }
 
     _show() {
@@ -106,20 +140,20 @@ export class ProximityCard {
         });
         this._batteries.forEach(battery => batteryBox.add_child(battery));
 
-        const connect = new St.Button({
+        this._connect = new St.Button({
             style_class: 'button earport-proximity-card-connect',
             label: _('Connect'),
             can_focus: true,
             x_expand: true,
         });
-        connect.connect('clicked', () => {
+        this._connect.connect('clicked', () => {
             this._onConnect();
             this._hide();
         });
 
         this._card.add_child(header);
         this._card.add_child(batteryBox);
-        this._card.add_child(connect);
+        this._card.add_child(this._connect);
         Main.layoutManager.addTopChrome(this._card);
 
         this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, SHOWN_S, () => {
@@ -129,9 +163,12 @@ export class ProximityCard {
         });
     }
 
-    _fill(nearby) {
-        this._title.text = nearby.Name || 'AirPods';
-        showNearbyLevels(this._batteries, nearby);
+    _fill(levels) {
+        if (!this._card)
+            return;
+        this._title.text = levels.Name || 'AirPods';
+        this._connect.visible = !this._here;
+        showNearbyLevels(this._batteries, levels);
         this._card.accessible_name = [this._title.text, ...this._batteries
             .filter(battery => battery.visible)
             .map(battery => battery.accessibleText)].join(', ');
@@ -170,6 +207,13 @@ export class ProximityCard {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => card.destroy(),
         });
+    }
+
+    _stopOpenHere() {
+        if (this._openHereId) {
+            GLib.source_remove(this._openHereId);
+            this._openHereId = 0;
+        }
     }
 
     _stopTimeout() {

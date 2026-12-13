@@ -68,6 +68,7 @@ typedef struct {
     bool primary_in_ear;    /* As the AirPods report it */
     bool secondary_in_ear;
     bool primary_left;      /* Which pod is primary: listed first in battery reports */
+    bool both_in_case;
 } EarDetectionState;
 
 /* Long-press listening modes configuration */
@@ -118,7 +119,8 @@ typedef struct {
     bool nearby_left_charging, nearby_right_charging, nearby_case_charging;
     const char *nearby_host;     /* "none", "idle", "music", "call" */
     bool nearby_headphones;      /* AirPods Max: one battery */
-    bool nearby_lid_open;        /* Their case is open */
+    bool nearby_in_case;         /* A pod is in the case: the lid is known */
+    bool nearby_lid_open;
     char *nearby_name;           /* Custom or Bluetooth name */
 
     /* Device the AirPods play from: "" unknown, "none", "computer" (this

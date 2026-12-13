@@ -349,9 +349,9 @@ msgstr "Nabijheidskaart"
 
 #: extension/prefs.js:250
 msgid ""
-"Show the batteries and a Connect button when you open the case near this "
-"computer, while the AirPods are not connected here"
-msgstr "De batterijen en een knop Verbinden tonen als je het oplaadcase opent bij deze computer, terwijl de AirPods er niet mee verbonden zijn"
+"Show the batteries when you open the case near this computer, with a Connect "
+"button if the AirPods are not connected here"
+msgstr "De batterijen tonen als je het oplaadcase opent bij deze computer, met een knop Verbinden als de AirPods er niet mee verbonden zijn"
 
 #: extension/prefs.js:255
 msgid "Notifications"

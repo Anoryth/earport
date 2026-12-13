@@ -130,7 +130,7 @@ void device_session_ended(Device *dev)
         "Connected", "AudioSource", "Settings", "DeviceName", "DeviceAddress",
         "DisplayName", "DeviceModel", "IsHeadphones", "SupportsANC", "SupportsAdaptive",
         "BatteryLeft", "BatteryRight", "BatteryCase", "ChargingLeft", "ChargingRight",
-        "ChargingCase", "LeftInEar", "RightInEar", "ListeningTimeRemaining",
+        "ChargingCase", "LeftInEar", "RightInEar", "InCase", "ListeningTimeRemaining",
         "NoiseControlMode", "ConversationalAwareness", "AdaptiveNoiseLevel",
         "ListeningModeOff", "ListeningModeTransparency", "ListeningModeANC",
         "ListeningModeAdaptive",
@@ -200,6 +200,12 @@ void device_handle_packet(Device *dev, const AapParsedPacket *pkt)
             secondary_in_ear = primary_in_ear;
 
         airpods_state_set_ear_detection(dev->state, primary_in_ear, secondary_in_ear);
+        bool in_case = pkt->data.ear_detection.primary_in_case &&
+                       pkt->data.ear_detection.secondary_in_case;
+        if (dev->state->ear_detection.both_in_case != in_case) {
+            dev->state->ear_detection.both_in_case = in_case;
+            dbus_service_emit_properties_changed(dev->dbus, "InCase");
+        }
 
         dbus_service_emit_ear_detection_changed(dev->dbus,
                                                  dev->state->ear_detection.left_in_ear,
@@ -413,7 +419,8 @@ bool device_nearby_battery(Device *dev, const char *address, const ProximityBatt
                    s->nearby_right_charging != battery->right_charging ||
                    s->nearby_case_charging != battery->case_charging ||
                    s->nearby_headphones != headphones || g_strcmp0(s->nearby_host, host) != 0 ||
-                   s->nearby_lid_open != info->lid_open;
+                   s->nearby_in_case != info->in_case ||
+                   (info->in_case && s->nearby_lid_open != info->lid_open);
     s->nearby_left = battery->left;
     s->nearby_right = battery->right;
     s->nearby_case = battery->case_level;
@@ -422,6 +429,7 @@ bool device_nearby_battery(Device *dev, const char *address, const ProximityBatt
     s->nearby_case_charging = battery->case_charging;
     s->nearby_headphones = headphones;
     s->nearby_host = host;
+    s->nearby_in_case = info->in_case;
     s->nearby_lid_open = info->lid_open;
 
     /* Once per appearance: the name may have changed in between */
@@ -442,9 +450,9 @@ bool device_nearby_battery(Device *dev, const char *address, const ProximityBatt
     }
 
     if (changed) {
-        g_message("Nearby AirPods: L=%d%% R=%d%% Case=%d%% (%s, lid %s)",
+        g_message("Nearby AirPods: L=%d%% R=%d%% Case=%d%% (%s, %s)",
                   battery->left, battery->right, battery->case_level, host,
-                  info->lid_open ? "open" : "closed");
+                  !info->in_case ? "out of the case" : info->lid_open ? "lid open" : "lid closed");
         dbus_service_emit_properties_changed(dev->dbus, "NearbyBattery");
     }
     return ask_name;

@@ -247,7 +247,7 @@ export default class EarPortPreferences extends ExtensionPreferences {
 
         this._proximityCardRow = new Adw.SwitchRow({
             title: _('Proximity Card'),
-            subtitle: _('Show the batteries and a Connect button when you open the case near this computer, while the AirPods are not connected here'),
+            subtitle: _('Show the batteries when you open the case near this computer, with a Connect button if the AirPods are not connected here'),
         });
         connectionGroup.add(this._proximityCardRow);
 

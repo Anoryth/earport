@@ -77,6 +77,7 @@ void airpods_state_reset(AirPodsState *state)
 
     state->ear_detection.left_in_ear = false;
     state->ear_detection.right_in_ear = false;
+    state->ear_detection.both_in_case = false;
 
     memset(state->setting_values, 0, sizeof(state->setting_values));
     memset(state->setting_announced, 0, sizeof(state->setting_announced));

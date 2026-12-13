@@ -351,9 +351,9 @@ msgstr "Scheda di prossimità"
 
 #: extension/prefs.js:250
 msgid ""
-"Show the batteries and a Connect button when you open the case near this "
-"computer, while the AirPods are not connected here"
-msgstr "Mostra le batterie e un pulsante Connetti quando apri la custodia vicino a questo computer, se gli AirPods non sono connessi qui"
+"Show the batteries when you open the case near this computer, with a Connect "
+"button if the AirPods are not connected here"
+msgstr "Mostra le batterie quando apri la custodia vicino a questo computer, con un pulsante Connetti se gli AirPods non sono connessi qui"
 
 #: extension/prefs.js:255
 msgid "Notifications"

@@ -265,9 +265,24 @@ class EarPortToggle extends QuickSettings.QuickMenuToggle {
          * quiet is real */
         this._noticeDisconnection();
         this._updateState();
-        this._proximityCard.update(
-            this._proxy.get_cached_property('NearbyBattery')?.recursiveUnpack() ?? {},
-            this._proxy.Connected);
+        this._updateProximityCard();
+    }
+
+    _updateProximityCard() {
+        const nearby = this._proxy?.get_cached_property('NearbyBattery')?.recursiveUnpack() ?? {};
+        /* Connected here: the same keys as NearbyBattery */
+        const here = this._proxy?.Connected ? {
+            Name: this._proxy.DisplayName || this._proxy.DeviceModel,
+            Headphones: this._proxy.IsHeadphones,
+            Left: this._proxy.BatteryLeft,
+            Right: this._proxy.BatteryRight,
+            Case: this._proxy.BatteryCase,
+            LeftCharging: this._proxy.ChargingLeft,
+            RightCharging: this._proxy.ChargingRight,
+            CaseCharging: this._proxy.ChargingCase,
+            InCase: this._proxy.InCase === true,
+        } : null;
+        this._proximityCard.update(nearby, here);
     }
 
     _onDeviceConnected(_proxy, _sender, [_address, name]) {
@@ -397,6 +412,7 @@ class EarPortToggle extends QuickSettings.QuickMenuToggle {
             /* Gone mid-conversation: no SpeakingChanged(false) will come */
             this._onSpeakingChanged(null, null, [false]);
             this._updateDisconnectedState();
+            this._proximityCard.update({}, null);
         }
     }
 

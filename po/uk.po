@@ -347,9 +347,9 @@ msgstr "Картка поруч"
 
 #: extension/prefs.js:250
 msgid ""
-"Show the batteries and a Connect button when you open the case near this "
-"computer, while the AirPods are not connected here"
-msgstr "Показувати заряд і кнопку «Підключити», коли ви відкриваєте футляр поруч із цим комп'ютером, а AirPods до нього не підключені"
+"Show the batteries when you open the case near this computer, with a Connect "
+"button if the AirPods are not connected here"
+msgstr "Показувати заряд, коли ви відкриваєте футляр поруч із цим комп'ютером, і кнопку «Підключити», якщо AirPods до нього не підключені"
 
 #: extension/prefs.js:255
 msgid "Notifications"

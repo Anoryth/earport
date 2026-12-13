@@ -30,10 +30,10 @@ typedef enum {
 typedef struct {
     uint16_t model;             /* Same IDs as AirPodsModel (e.g. 0x2420) */
     bool in_ear;                /* At least one pod in an ear */
-    bool both_in_case;
+    bool in_case;               /* This pod, or both, in the case */
     uint8_t connection_state;   /* ProximityConnectionState */
     bool primary_left;          /* Pod pairs below are primary first */
-    bool lid_open;              /* The case is open */
+    bool lid_open;              /* The case is open; stale unless in_case */
 } ProximityInfo;
 
 /* Precise battery from the encrypted part of the advert, -1 if unknown */

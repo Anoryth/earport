@@ -168,6 +168,24 @@ static void test_scan_ends_early(void)
     autoconnect_free(ac);
 }
 
+/* Just opened, the case still reads closed at first: the scan goes on
+ * until it reads open */
+static void test_scan_waits_for_lid(void)
+{
+    uint8_t data[27] = {
+        0x07, 0x19, 0x01, 0x24, 0x20, STATUS_IN_CASE, 0x43, 0x8f, 0x19, 0x00, 0x00,
+    };
+    AutoConnect *ac = autoconnect_ready(true);
+
+    fake_bluez_set(rpa_path, "ManufacturerData", manufacturer_data(data, sizeof(data)), true);
+    fake_bluez_run(SCAN_BURST / 2);
+    g_assert_cmpint(fake_bluez_calls("StopDiscovery"), ==, 0);
+    data[8] = 0x12;
+    fake_bluez_set(rpa_path, "ManufacturerData", manufacturer_data(data, sizeof(data)), true);
+    g_assert_cmpint(fake_bluez_wait_calls("StopDiscovery", 1), ==, 1);
+    autoconnect_free(ac);
+}
+
 /* Each scan ends at the first advert, and adverts in between are not
  * looked at: one advert per scan */
 static void wait_next_scan(void)
@@ -500,6 +518,7 @@ int main(int argc, char **argv)
 
     g_test_add_func("/autoconnect/scan-cycle", test_scan_cycle);
     g_test_add_func("/autoconnect/scan-ends-early", test_scan_ends_early);
+    g_test_add_func("/autoconnect/scan-waits-for-lid", test_scan_waits_for_lid);
     g_test_add_func("/autoconnect/ears", test_ears);
     g_test_add_func("/autoconnect/ears-left-alone", test_ears_left_alone);
     g_test_add_func("/autoconnect/ears-in-use", test_ears_in_use);

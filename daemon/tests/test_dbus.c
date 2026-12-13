@@ -341,6 +341,43 @@ static void test_disconnected(Fixture *f, gconstpointer data)
                G_DBUS_ERROR_NOT_SUPPORTED);
 }
 
+/* LidOpen only when a pod is in the case: the proximity card tells AirPods
+ * being put away from the case being opened by it */
+static void test_nearby_lid(Fixture *f, gconstpointer data)
+{
+    (void)data;
+    ProximityInfo info = { .model = AIRPODS_MODEL_PRO_2_USBC, .lid_open = true };
+    ProximityBattery battery = { .left = 80, .right = 70, .case_level = 50 };
+    gboolean open = FALSE;
+
+    device_nearby_battery(&f->device, ADDRESS, &battery, &info);
+    g_autoptr(GVariant) out = get_property(f, "NearbyBattery");
+    g_assert_false(g_variant_lookup(out, "LidOpen", "b", &open));
+
+    info.in_case = true;
+    device_nearby_battery(&f->device, ADDRESS, &battery, &info);
+    g_autoptr(GVariant) in = get_property(f, "NearbyBattery");
+    g_assert_true(g_variant_lookup(in, "LidOpen", "b", &open));
+    g_assert_true(open);
+}
+
+/* Both pods in the case, still connected: the lid is open */
+static void test_in_case(Fixture *f, gconstpointer data)
+{
+    (void)data;
+
+    connect_airpods(f);
+    RUN_UNTIL(received(f, "EarDetectionChanged"));
+    g_assert_false(get_bool(f, "InCase"));
+    RECEIVE(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x02, 0x01);
+    g_assert_false(get_bool(f, "InCase"));
+    RECEIVE(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x02, 0x02);
+    RUN_UNTIL(get_bool(f, "InCase"));
+
+    aap_link_device_disconnected(f->link);
+    g_assert_false(get_bool(f, "InCase"));
+}
+
 static void test_connection(Fixture *f, gconstpointer data)
 {
     (void)data;
@@ -843,6 +880,8 @@ int main(int argc, char *argv[])
     g_test_add(path, Fixture, NULL, fixture_setup, func, fixture_teardown)
 
     ADD("/dbus/disconnected", test_disconnected);
+    ADD("/dbus/nearby-lid", test_nearby_lid);
+    ADD("/dbus/in-case", test_in_case);
     ADD("/dbus/connection", test_connection);
     ADD("/dbus/noise-control", test_noise_control);
     ADD("/dbus/noise-control-unknown", test_noise_control_unknown);

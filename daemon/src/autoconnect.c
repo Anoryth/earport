@@ -248,7 +248,8 @@ static void on_ble_advert(const char *address, const uint8_t *data, size_t len, 
     if (ac->playback_pending)
         evaluate_playback_trigger(ac, &info);
     else
-        maybe_stop_scan(ac, true);
+        /* Just opened, the case still reads closed for half a second */
+        maybe_stop_scan(ac, !info.in_case || info.lid_open);
 }
 
 static gboolean playback_window_cb(gpointer user_data)

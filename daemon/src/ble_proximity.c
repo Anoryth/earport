@@ -7,7 +7,6 @@
 #include "aes128.h"
 #include <glib.h>
 #include <stdio.h>
-#include <string.h>
 
 #define PROXIMITY_TYPE 0x07
 #define PROXIMITY_MIN_SIZE 11
@@ -17,10 +16,11 @@
 #define STATUS_BOTH_IN_CASE  0x04
 #define STATUS_POD_IN_EAR_2  0x08
 #define STATUS_PRIMARY_LEFT  0x20
+#define STATUS_THIS_IN_CASE  0x40
 
-/* Lid byte (8): set while the case is open (AirPods Pro 2, 22/11/2026);
- * the low bits count openings, but not the same way on both pods */
-#define LID_OPEN 0x08
+/* Lid byte (8): set while the case is closed; the low bits count openings.
+ * Only a pod in the case knows. */
+#define LID_CLOSED 0x08
 
 /* Encrypted block at the end of the advert: [?] [primary pod] [other pod]
  * [case], each level & 0x7F (0x7F unknown), bit 7 = charging */
@@ -41,10 +41,10 @@ bool proximity_parse(const uint8_t *data, size_t len, ProximityInfo *info)
     uint8_t status = data[5];
     info->model = (uint16_t)((data[3] << 8) | data[4]);
     info->in_ear = (status & (STATUS_POD_IN_EAR_1 | STATUS_POD_IN_EAR_2)) != 0;
-    info->both_in_case = (status & STATUS_BOTH_IN_CASE) != 0;
+    info->in_case = (status & (STATUS_THIS_IN_CASE | STATUS_BOTH_IN_CASE)) != 0;
     info->connection_state = data[10];
     info->primary_left = (status & STATUS_PRIMARY_LEFT) != 0;
-    info->lid_open = (data[8] & LID_OPEN) != 0;
+    info->lid_open = (data[8] & LID_CLOSED) == 0;
     return true;
 }
 
@@ -97,9 +97,9 @@ bool proximity_decrypt_case(const uint8_t *enc_key, const uint8_t *data, size_t 
         aes128_decrypt_block(enc_key, data + i + 3, plain);
 
         /* With another key, the block decrypts to noise: these bytes are
-         * zero, and the levels in range, only with the right one */
-        static const uint8_t zeros[4] = { 0 };
-        if (memcmp(plain + 8, zeros, sizeof(zeros)) != 0 ||
+         * zero, and the levels in range, only with the right one. Byte 9
+         * changes when the lid moves. */
+        if (plain[8] != 0 || plain[10] != 0 || plain[11] != 0 ||
             !level_byte_valid(plain[3]) || !level_byte_valid(plain[4]) ||
             !level_byte_valid(plain[5])) {
             /* Debug for new models: the decrypted block holds only levels and
