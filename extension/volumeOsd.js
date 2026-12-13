@@ -35,6 +35,15 @@ export function showOsd(icon, label, level, maxLevel) {
         manager.show(-1, icon, label, level, maxLevel);
 }
 
+/* The stream's device name, as GNOME shows it. libgvc dereferences the active
+ * port without checking it, and a new Bluetooth stream announces its volume
+ * before its port: looking it up then crashes GNOME Shell */
+export function deviceDescription(control, stream) {
+    if (stream.get_ports().length > 0 && !stream.get_port())
+        return null;
+    return control.lookup_device_from_stream(stream)?.get_description() ?? null;
+}
+
 export class VolumeOsd {
     /* getAddress: the AirPods' address; isOwnChange: true while EarPort
      * itself moves the volume (conversation awareness) */
@@ -94,7 +103,7 @@ export class VolumeOsd {
             n = Math.clamp(Math.ceil(3 * level), 1, 3);
 
         showOsd(Gio.ThemedIcon.new(ICONS[n]),
-            this._control.lookup_device_from_stream(sink)?.get_description() ?? null,
+            deviceDescription(this._control, sink),
             level, maxLevel);
     }
 }

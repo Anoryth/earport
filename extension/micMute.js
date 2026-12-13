@@ -14,7 +14,7 @@ import Gvc from 'gi://Gvc';
 
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
-import {showOsd} from './volumeOsd.js';
+import {deviceDescription, showOsd} from './volumeOsd.js';
 
 /* As GNOME Shell's microphone indicator: they record to show the level */
 const SKIPPED_APPS = ['org.gnome.VolumeControl', 'org.PulseAudio.pavucontrol'];
@@ -57,7 +57,7 @@ export class MicMute {
         const muted = !source.is_muted;
         source.change_is_muted(muted);
         this._mutedSource = muted ? source : null;
-        showMicOsd(muted, this._control.lookup_device_from_stream(source)?.get_description() ?? null);
+        showMicOsd(muted, deviceDescription(this._control, source));
     }
 
     destroy() {
