@@ -101,13 +101,18 @@ static void on_alias_ready(GObject *source, GAsyncResult *res, gpointer user_dat
     g_variant_unref(result);
 }
 
+static char *nearby_device_path(const char *address)
+{
+    return bluez_device_path(app.adapter_path ? app.adapter_path : "/org/bluez/hci0", address);
+}
+
 /* Their Bluetooth name, while the model's is shown */
 static void request_nearby_alias(const char *address)
 {
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
     if (bus == NULL)
         return;
-    char *path = bluez_device_path(app.adapter_path ? app.adapter_path : "/org/bluez/hci0", address);
+    char *path = nearby_device_path(address);
     g_dbus_connection_call(bus, "org.bluez", path, "org.freedesktop.DBus.Properties", "Get",
                            g_variant_new("(ss)", "org.bluez.Device1", "Alias"),
                            G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL,
@@ -596,10 +601,15 @@ static void on_connect_requested(bool connected, const char *error, void *user_d
 static bool connect_on_request(void *user_data)
 {
     (void)user_data;
-    if (app.device_path == NULL || app.state.connected)
+    /* The ones seen nearby: app.device_path is only known once AirPods have
+     * connected since the service started */
+    const char *address = autoconnect_get_address(app.autoconnect);
+    if (address == NULL || app.state.connected)
         return false;
     g_message("Connecting the AirPods on request");
-    bluez_device_connect(app.device_path, on_connect_requested, NULL);
+    char *path = nearby_device_path(address);
+    bluez_device_connect(path, on_connect_requested, NULL);
+    g_free(path);
     return true;
 }
 
