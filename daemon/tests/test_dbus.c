@@ -56,6 +56,8 @@ static void on_link_connected(const char *address, const char *name, void *user_
 static void on_link_disconnected(void *user_data)
 {
     Fixture *f = user_data;
+    /* As main.c: the HD microphone stops first, the link already down */
+    controls_mic_capture_changed(&f->controls, false);
     device_session_ended(&f->device);
 }
 

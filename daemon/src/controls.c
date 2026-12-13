@@ -306,6 +306,10 @@ static void set_ca_off_for_mic(Controls *c, const char *address, bool off)
 
 void controls_restore_ca(Controls *c)
 {
+    /* Dropped while recording: the profile remembers, for the next connection */
+    if (!aap_link_is_connected(c->link))
+        return;
+
     const char *address = c->device->state->device_address;
     DeviceProfile profile;
     if (address != NULL && address[0] != '\0' && config_load_device_profile(address, &profile) &&
