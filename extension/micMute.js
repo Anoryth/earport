@@ -10,6 +10,7 @@
  */
 
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gvc from 'gi://Gvc';
 
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
@@ -18,6 +19,10 @@ import {deviceDescription, showOsd} from './volumeOsd.js';
 
 /* As GNOME Shell's microphone indicator: they record to show the level */
 const SKIPPED_APPS = ['org.gnome.VolumeControl', 'org.PulseAudio.pavucontrol'];
+
+/* Zoom closes and reopens the microphone during a call, 2 to 8 s apart: the
+ * call is over once nothing has recorded for this long */
+const CALL_END_S = 10;
 
 /* GNOME's microphone OSD; label: the input's name, if known */
 export function showMicOsd(muted, label = null) {
@@ -33,6 +38,7 @@ export class MicMute {
         this._onRecordingChanged = onRecordingChanged;
         this._recording = false;
         this._mutedSource = null;   /* Muted with the stem, unmuted after the call */
+        this._endId = 0;            /* Nothing records: the call may be over */
 
         this._control = Volume.getMixerControl();
         this._control.connectObject(
@@ -61,6 +67,10 @@ export class MicMute {
     }
 
     destroy() {
+        /* Nobody left to unmute it once the wait is over */
+        if (this._endId)
+            this._mutedSource?.change_is_muted(false);
+        this._cancelEnd();
         this._control.disconnectObject(this);
     }
 
@@ -69,15 +79,35 @@ export class MicMute {
             this._control.get_sources().some(source => source.state === Gvc.MixerStreamState.RUNNING) &&
             this._control.get_source_outputs().some(output =>
                 !SKIPPED_APPS.includes(output.get_application_id()));
-        if (recording === this._recording)
-            return;
+        if (recording) {
+            this._cancelEnd();
+            if (!this._recording) {
+                this._recording = true;
+                this._onRecordingChanged(true);
+            }
+        } else if (this._recording && !this._endId) {
+            this._endId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CALL_END_S, () => {
+                this._endId = 0;
+                this._callEnded();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
 
-        this._recording = recording;
+    _cancelEnd() {
+        if (this._endId) {
+            GLib.source_remove(this._endId);
+            this._endId = 0;
+        }
+    }
+
+    _callEnded() {
+        this._recording = false;
         /* The call ended muted: the microphone is back for the next one */
-        if (!recording && this._mutedSource) {
+        if (this._mutedSource) {
             this._mutedSource.change_is_muted(false);
             this._mutedSource = null;
         }
-        this._onRecordingChanged(recording);
+        this._onRecordingChanged(false);
     }
 }

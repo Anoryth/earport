@@ -61,6 +61,12 @@ static const uint8_t ELD_ASC[] = { 0xF8, 0xE6, 0x30, 0x00 };
 #ifndef HD_MIC_STOP_DELAY_MS
 #define HD_MIC_STOP_DELAY_MS 2000
 #endif
+/* Muted with the stem: kept this long once nothing records. Zoom closes and
+ * reopens its input during a call (2 to 8 s apart), and must not find the
+ * microphone open again */
+#ifndef HD_MIC_CALL_END_MS
+#define HD_MIC_CALL_END_MS 10000
+#endif
 
 struct HdMic {
     HdMicCallbacks callbacks;
@@ -85,6 +91,7 @@ struct HdMic {
     struct spa_hook stream_listener;
     guint retry_id;
     guint stop_id;          /* Stopping once nothing records any more */
+    guint unmute_id;        /* Unmuting once the call is over */
 
     GHashTable *links;      /* Links leaving our source (ids) */
     bool capturing;
@@ -112,8 +119,25 @@ static void set_muted(HdMic *mic, bool muted)
  * Capture
  * ========================================================================== */
 
+static void cancel_unmute(HdMic *mic)
+{
+    if (mic->unmute_id > 0) {
+        g_source_remove(mic->unmute_id);
+        mic->unmute_id = 0;
+    }
+}
+
+static gboolean unmute_cb(gpointer user_data)
+{
+    HdMic *mic = user_data;
+    mic->unmute_id = 0;
+    set_muted(mic, false);
+    return G_SOURCE_REMOVE;
+}
+
 static void start_capture(HdMic *mic)
 {
+    cancel_unmute(mic);
     mic->capturing = true;
     mic->ring_fill = 0;
     mic->primed = false;
@@ -143,8 +167,8 @@ static void stop_capture(HdMic *mic)
         return;
     mic->capturing = false;
     g_message("HD microphone: no more recording, stopping the AirPods' stream");
-    if (mic->muted)
-        set_muted(mic, false);
+    if (mic->muted && mic->unmute_id == 0)
+        mic->unmute_id = g_timeout_add(HD_MIC_CALL_END_MS, unmute_cb, mic);
     if (mic->connected && mic->ready)
         mic->callbacks.send(AAP_PKT_MIC_STOP, AAP_MIC_STOP_SIZE, mic->user_data);
     mic->callbacks.capture_changed(false, mic->user_data);
@@ -345,6 +369,9 @@ static gboolean on_loop_ready(int fd, GIOCondition condition, gpointer user_data
 static void pipewire_close(HdMic *mic)
 {
     stop_capture(mic);
+    if (mic->unmute_id > 0)
+        set_muted(mic, false);
+    cancel_unmute(mic);
     g_hash_table_remove_all(mic->links);
     if (mic->stream != NULL) {
         pw_stream_destroy(mic->stream);

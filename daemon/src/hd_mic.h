@@ -52,7 +52,8 @@ void hd_mic_set_ready(HdMic *mic);
 void hd_mic_audio(HdMic *mic, const AapMicAudio *audio);
 
 /* Mute or unmute the source while an application records (false
- * otherwise); *muted is the new state. A recording ends unmuted. */
+ * otherwise); *muted is the new state. Unmuted a while after
+ * the recording ends. */
 bool hd_mic_toggle_mute(HdMic *mic, bool *muted);
 
 /* Exposed for the tests, only built with the HD microphone: the gain for a
