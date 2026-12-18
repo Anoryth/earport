@@ -510,6 +510,55 @@ static void test_skip(void)
     fake_player_free(music);
 }
 
+/* Several players play (a video over the music): the track changes on the one
+ * that started last, whichever it is */
+static void test_skip_latest_started(void)
+{
+    FakePlayer *players[3];
+    MediaControl *mc = media_control_new();
+    int started = 0;
+    media_control_set_playback_started_callback(mc, on_playback_started, &started);
+
+    for (int i = 0; i < 3; i++) {
+        g_autofree char *id = g_strdup_printf("latest%d", i);
+        players[i] = fake_player_new(id, "Stopped");
+        fake_player_start(players[i]);
+        WAIT_FOR(started == i + 1);
+    }
+    for (int i = 0; i < 3; i++) {
+        fake_player_announce(players[i], "Paused", false);
+        fake_player_start(players[i]);
+        WAIT_FOR(started == 4 + i);
+        media_control_skip(mc, true);
+        WAIT_FOR(skips(players[i], true) == 1);
+        for (int j = 0; j < 3; j++)
+            g_assert_cmpint(skips(players[j], true), ==, j <= i ? 1 : 0);
+    }
+
+    media_control_free(mc);
+    for (int i = 0; i < 3; i++)
+        fake_player_free(players[i]);
+}
+
+/* The music played before the service started: its track changes too, and
+ * finding it playing is not a start */
+static void test_skip_player_from_before(void)
+{
+    FakePlayer *music = fake_player_new("before", "Playing");
+    MediaControl *mc = media_control_new();
+    int started = 0;
+    media_control_set_playback_started_callback(mc, on_playback_started, &started);
+
+    WAIT_FOR(media_control_is_playing(mc));
+    media_control_skip(mc, true);
+    WAIT_FOR(skips(music, true) == 1);
+    g_assert_cmpint(skips(music, true), ==, 1);
+    g_assert_cmpint(started, ==, 0);
+
+    media_control_free(mc);
+    fake_player_free(music);
+}
+
 /* A frozen player must not hold the daemon nor the other players */
 static void test_frozen_player(void)
 {
@@ -534,8 +583,10 @@ static void test_frozen_player(void)
 /* Pod out and back in before the player has paused: it ends up playing */
 static void test_back_in_during_pause(void)
 {
-    FakePlayer *slow = fake_player_new_delayed("slow", "Playing", 150);
+    FakePlayer *slow = fake_player_new("slow", "Playing");
     MediaControl *mc = media_control_new();
+    run_for(50);  /* Its status is asked for at the start */
+    slow->delay_ms = 150;
 
     media_control_on_ear_detection_changed(mc, true, true);
     media_control_on_ear_detection_changed(mc, false, true);
@@ -582,8 +633,10 @@ static void test_handoff(void)
  * player is not left paused */
 static void test_handoff_resumed_during_pause(void)
 {
-    FakePlayer *slow = fake_player_new_delayed("slowhandoff", "Playing", 150);
+    FakePlayer *slow = fake_player_new("slowhandoff", "Playing");
     MediaControl *mc = media_control_new();
+    run_for(50);  /* Its status is asked for at the start */
+    slow->delay_ms = 150;
 
     media_control_pause_for_handoff(mc);
     run_for(200);  /* Status read, pause sent but not answered yet */
@@ -677,6 +730,8 @@ int main(int argc, char *argv[])
     g_test_add_func("/media/playing-again-is-not-a-start", test_playing_again_is_not_a_start);
     g_test_add_func("/media/is-playing", test_is_playing);
     g_test_add_func("/media/skip", test_skip);
+    g_test_add_func("/media/skip-latest-started", test_skip_latest_started);
+    g_test_add_func("/media/skip-player-from-before", test_skip_player_from_before);
     g_test_add_func("/media/frozen-player", test_frozen_player);
     g_test_add_func("/media/back-in-during-pause", test_back_in_during_pause);
     g_test_add_func("/media/handoff", test_handoff);

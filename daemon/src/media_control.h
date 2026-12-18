@@ -51,11 +51,11 @@ void media_control_set_playback_started_callback(MediaControl *mc,
                                                  MediaPlaybackStartedCallback callback,
                                                  void *user_data);
 
-/* Whether a player plays here, from the changes seen since the start
- * (needs the playback started callback) */
+/* Whether a player plays here */
 bool media_control_is_playing(MediaControl *mc);
 
-/* Next (or previous) track on the player that plays, else the last one used */
+/* Next (or previous) track on the player that started last among those
+ * playing, else on the last one used */
 void media_control_skip(MediaControl *mc, bool next);
 
 /* Pause the players playing because the user fell asleep: not resumed

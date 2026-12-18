@@ -37,17 +37,25 @@ struct MediaControl {
 
     /* Any MPRIS player starting to play */
     guint playback_subscription_id;
-    /* Sender -> last PlaybackStatus, so that a repeated "Playing" is not a
-     * start, and to know whether something plays here. Players that quit
-     * are dropped (NameOwnerChanged). */
-    GHashTable *player_status;
-    char *last_player;         /* Last one whose status changed: skipped when none plays */
+    /* Sender -> PlayerSeen, so that a repeated "Playing" is not a start, and
+     * to know what plays here. Players that quit are dropped
+     * (NameOwnerChanged). */
+    GHashTable *players;
+    guint64 changes;           /* Status changes so far, to order them */
     guint name_owner_subscription_id;
     MediaPlaybackStartedCallback playback_started_callback;
     MediaPausedForSleepCallback paused_for_sleep_callback;
     void *paused_for_sleep_user_data;
     void *playback_started_user_data;
 };
+
+typedef struct {
+    bool playing;
+    /* mc->changes at its last start and last status change; 0: before the
+     * service started */
+    guint64 started;
+    guint64 changed;
+} PlayerSeen;
 
 static void on_player_properties_changed(GDBusConnection *connection G_GNUC_UNUSED,
                                          const gchar *sender_name,
@@ -65,11 +73,17 @@ static void on_player_properties_changed(GDBusConnection *connection G_GNUC_UNUS
     if (g_variant_lookup(changed, "PlaybackStatus", "&s", &status)) {
         /* Players say "Playing" again when the audio route changes: only a
          * change to it is a start (a sender never seen counts as one) */
-        const gchar *prev = g_hash_table_lookup(mc->player_status, sender_name);
-        bool started = g_strcmp0(prev, "Playing") != 0 && g_strcmp0(status, "Playing") == 0;
-        g_hash_table_replace(mc->player_status, g_strdup(sender_name), g_strdup(status));
-        g_free(mc->last_player);
-        mc->last_player = g_strdup(sender_name);
+        PlayerSeen *player = g_hash_table_lookup(mc->players, sender_name);
+        if (player == NULL) {
+            player = g_new0(PlayerSeen, 1);
+            g_hash_table_insert(mc->players, g_strdup(sender_name), player);
+        }
+        bool playing = g_strcmp0(status, "Playing") == 0;
+        bool started = playing && !player->playing;
+        player->playing = playing;
+        player->changed = ++mc->changes;
+        if (started)
+            player->started = player->changed;
         if (started && mc->playback_started_callback != NULL)
             mc->playback_started_callback(mc->playback_started_user_data);
     }
@@ -89,21 +103,18 @@ static void on_name_owner_changed(GDBusConnection *connection G_GNUC_UNUSED,
     const gchar *name, *new_owner;
 
     g_variant_get(parameters, "(&s&s&s)", &name, NULL, &new_owner);
-    if (new_owner[0] == '\0') {
-        g_hash_table_remove(mc->player_status, name);
-        if (g_strcmp0(mc->last_player, name) == 0)
-            g_clear_pointer(&mc->last_player, g_free);
-    }
+    if (new_owner[0] == '\0')
+        g_hash_table_remove(mc->players, name);
 }
 
 bool media_control_is_playing(MediaControl *mc)
 {
     GHashTableIter iter;
-    gpointer status;
+    gpointer player;
 
-    g_hash_table_iter_init(&iter, mc->player_status);
-    while (g_hash_table_iter_next(&iter, NULL, &status)) {
-        if (g_strcmp0(status, "Playing") == 0)
+    g_hash_table_iter_init(&iter, mc->players);
+    while (g_hash_table_iter_next(&iter, NULL, &player)) {
+        if (((PlayerSeen *)player)->playing)
             return true;
     }
     return false;
@@ -125,21 +136,29 @@ static void on_skip_done(GObject *source, GAsyncResult *res, gpointer user_data)
     g_free(player);
 }
 
-/* shortcut: a player paused since before the daemon started is unknown, so
- * nothing skips until one plays or pauses; ask the players if it matters */
+/* The player that started last among those playing, else the one whose
+ * status changed last */
+static bool skips_before(const PlayerSeen *a, const PlayerSeen *b)
+{
+    if (a->playing != b->playing)
+        return a->playing;
+    return a->playing ? a->started > b->started : a->changed > b->changed;
+}
+
 void media_control_skip(MediaControl *mc, bool next)
 {
     if (mc == NULL)
         return;
 
-    const char *player = mc->last_player;
+    const char *player = NULL;
+    const PlayerSeen *best = NULL;
     GHashTableIter iter;
-    gpointer name, status;
-    g_hash_table_iter_init(&iter, mc->player_status);
-    while (g_hash_table_iter_next(&iter, &name, &status)) {
-        if (g_strcmp0(status, "Playing") == 0) {
+    gpointer name, seen;
+    g_hash_table_iter_init(&iter, mc->players);
+    while (g_hash_table_iter_next(&iter, &name, &seen)) {
+        if (best == NULL || skips_before(seen, best)) {
             player = name;
-            break;
+            best = seen;
         }
     }
     if (player == NULL) {
@@ -161,6 +180,7 @@ void media_control_skip(MediaControl *mc, bool next)
 /* A pause in progress on one player */
 typedef struct {
     MediaControl *mc;
+    bool learn;                /* Only note its status, pause nothing */
     char *player;
     char *owner;               /* Unique name of the player's connection */
     guint resume_count;        /* mc->resume_count when the pause started */
@@ -302,6 +322,17 @@ static void on_status_done(GObject *source, GAsyncResult *res, gpointer user_dat
     g_variant_unref(status);
     g_variant_unref(reply);
 
+    if (op->learn) {
+        /* What it announced meanwhile is newer */
+        if (!g_hash_table_contains(op->mc->players, op->owner)) {
+            PlayerSeen *player = g_new0(PlayerSeen, 1);
+            player->playing = playing;
+            g_hash_table_insert(op->mc->players, g_strdup(op->owner), player);
+        }
+        pause_op_free(op);
+        return;
+    }
+
     /* Only the players actually playing are paused, and later resumed */
     if (playing && (op->for_sleep ||
                     (op->for_handoff && op->mc->handoff_resumes == op->handoff_resumes) ||
@@ -338,6 +369,7 @@ static void on_owner_done(GObject *source, GAsyncResult *res, gpointer user_data
 /* What to do with the players found playing */
 typedef struct {
     MediaControl *mc;
+    bool learn;
     bool for_sleep;
     bool for_handoff;
     guint handoff_resumes;
@@ -370,6 +402,7 @@ static void on_list_names_done(GObject *source, GAsyncResult *res, gpointer user
         op->mc = mc;
         op->player = g_strdup(name);
         op->resume_count = mc->resume_count;
+        op->learn = request->learn;
         op->for_sleep = request->for_sleep;
         op->for_handoff = request->for_handoff;
         op->handoff_resumes = request->handoff_resumes;
@@ -384,18 +417,22 @@ static void on_list_names_done(GObject *source, GAsyncResult *res, gpointer user
     g_free(request);
 }
 
+static void for_each_player(PauseRequest *request)
+{
+    MediaControl *mc = request->mc;
+    g_dbus_connection_call(mc->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                           "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE("(as)"),
+                           G_DBUS_CALL_FLAGS_NONE, PLAYER_CALL_TIMEOUT_MS, mc->cancellable,
+                           on_list_names_done, request);
+}
+
 static void pause_playing(MediaControl *mc, bool for_sleep, int rewind_seconds)
 {
     PauseRequest *request = g_new0(PauseRequest, 1);
     request->mc = mc;
     request->for_sleep = for_sleep;
     request->rewind_seconds = rewind_seconds;
-
-    /* For each player: playing? -> pause */
-    g_dbus_connection_call(mc->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                           "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE("(as)"),
-                           G_DBUS_CALL_FLAGS_NONE, PLAYER_CALL_TIMEOUT_MS, mc->cancellable,
-                           on_list_names_done, request);
+    for_each_player(request);
 }
 
 /* ============================================================================
@@ -419,7 +456,7 @@ MediaControl *media_control_new(void)
     mc->cancellable = g_cancellable_new();
     mc->paused_players = NULL;
     mc->prev_state_valid = false;
-    mc->player_status = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    mc->players = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 
     mc->playback_subscription_id = g_dbus_connection_signal_subscribe(
         mc->connection,
@@ -437,6 +474,12 @@ MediaControl *media_control_new(void)
         "/org/freedesktop/DBus", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_name_owner_changed, mc,
         NULL);
 
+    /* The players already there: they tell only their changes */
+    PauseRequest *request = g_new0(PauseRequest, 1);
+    request->mc = mc;
+    request->learn = true;
+    for_each_player(request);
+
     return mc;
 }
 
@@ -453,8 +496,7 @@ void media_control_free(MediaControl *mc)
     /* Free paused players list */
     g_list_free_full(mc->paused_players, g_free);
     g_list_free_full(mc->handoff_players, g_free);
-    g_hash_table_unref(mc->player_status);
-    g_free(mc->last_player);
+    g_hash_table_unref(mc->players);
 
     if (mc->connection) {
         if (mc->playback_subscription_id > 0)
@@ -595,10 +637,7 @@ void media_control_pause_for_handoff(MediaControl *mc)
     request->mc = mc;
     request->for_handoff = true;
     request->handoff_resumes = mc->handoff_resumes;
-    g_dbus_connection_call(mc->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                           "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE("(as)"),
-                           G_DBUS_CALL_FLAGS_NONE, PLAYER_CALL_TIMEOUT_MS, mc->cancellable,
-                           on_list_names_done, request);
+    for_each_player(request);
 }
 
 void media_control_resume_handoff(MediaControl *mc)
