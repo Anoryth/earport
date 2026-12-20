@@ -426,6 +426,8 @@ static void test_audio_source(void)
                               0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x02 };
     const uint8_t none[] = { 0x04, 0x00, 0x04, 0x00, 0x0E, 0x00,
                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    const uint8_t mic[] = { 0x04, 0x00, 0x04, 0x00, 0x0E, 0x00,
+                            0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x20 };
     const uint8_t bad_type[] = { 0x04, 0x00, 0x04, 0x00, 0x0E, 0x00,
                                  0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x07 };
 
@@ -437,6 +439,11 @@ static void test_audio_source(void)
     g_assert_cmpint(aap_parse_packet(none, sizeof(none), &pkt), ==, AAP_PARSE_OK);
     g_assert_cmpint(pkt.data.audio_source.type, ==, AAP_AUDIO_SOURCE_NONE);
     g_assert_cmpstr(pkt.data.audio_source.address, ==, "");
+
+    /* The HD microphone streaming to this host */
+    g_assert_cmpint(aap_parse_packet(mic, sizeof(mic), &pkt), ==, AAP_PARSE_OK);
+    g_assert_cmpint(pkt.data.audio_source.type, ==, AAP_AUDIO_SOURCE_MIC);
+    g_assert_cmpstr(pkt.data.audio_source.address, ==, "00:11:22:33:44:55");
 
     g_assert_cmpint(aap_parse_packet(bad_type, sizeof(bad_type), &pkt), ==, AAP_PARSE_MALFORMED);
     g_assert_cmpint(aap_parse_packet(media, 10, &pkt), ==, AAP_PARSE_INCOMPLETE);

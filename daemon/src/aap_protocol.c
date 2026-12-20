@@ -311,7 +311,7 @@ static AapParseResult aap_parse_sleep_detection(const uint8_t *data, size_t len,
 }
 
 /* 04 00 04 00 0E 00 [address, least significant byte first] [type]; all
- * zero when nothing plays */
+ * zero when nothing plays; type 20 while the HD microphone streams (19/12) */
 static AapParseResult aap_parse_audio_source(const uint8_t *data, size_t len,
                                              AapAudioSource *source)
 {
@@ -319,7 +319,7 @@ static AapParseResult aap_parse_audio_source(const uint8_t *data, size_t len,
         return AAP_PARSE_INCOMPLETE;
 
     memset(source, 0, sizeof(*source));
-    if (data[12] > AAP_AUDIO_SOURCE_MEDIA)
+    if (data[12] > AAP_AUDIO_SOURCE_MEDIA && data[12] != AAP_AUDIO_SOURCE_MIC)
         return AAP_PARSE_MALFORMED;
     source->type = (AapAudioSourceType)data[12];
     if (source->type != AAP_AUDIO_SOURCE_NONE)

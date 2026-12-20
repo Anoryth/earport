@@ -327,7 +327,8 @@ void device_handle_packet(Device *dev, const AapParsedPacket *pkt)
                         ? "computer" : "other";
         if (source->type != dev->audio_source_type)
             g_message("Audio source type: %s", source->type == AAP_AUDIO_SOURCE_CALL ? "call"
-                      : source->type == AAP_AUDIO_SOURCE_MEDIA ? "media" : "none");
+                      : source->type == AAP_AUDIO_SOURCE_MEDIA ? "media"
+                      : source->type == AAP_AUDIO_SOURCE_MIC ? "microphone" : "none");
         dev->audio_source_type = source->type;
         if (g_strcmp0(value, dev->state->audio_source) != 0) {
             dev->state->audio_source = value;

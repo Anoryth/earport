@@ -201,6 +201,7 @@ typedef enum {
     AAP_AUDIO_SOURCE_NONE = 0x00,
     AAP_AUDIO_SOURCE_CALL = 0x01,
     AAP_AUDIO_SOURCE_MEDIA = 0x02,
+    AAP_AUDIO_SOURCE_MIC = 0x20,   /* Their microphone streams to this host */
 } AapAudioSourceType;
 
 typedef struct {
