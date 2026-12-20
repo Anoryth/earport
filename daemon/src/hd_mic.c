@@ -67,6 +67,12 @@ static const uint8_t ELD_ASC[] = { 0xF8, 0xE6, 0x30, 0x00 };
 #ifndef HD_MIC_CALL_END_MS
 #define HD_MIC_CALL_END_MS 10000
 #endif
+/* The AirPods left while an application records: the source stays this long.
+ * They drop this computer as the pods switch and come back within seconds;
+ * without the source, the application moves to another microphone for good. */
+#ifndef HD_MIC_KEEP_MS
+#define HD_MIC_KEEP_MS 15000
+#endif
 
 struct HdMic {
     HdMicCallbacks callbacks;
@@ -92,6 +98,7 @@ struct HdMic {
     guint retry_id;
     guint stop_id;          /* Stopping once nothing records any more */
     guint unmute_id;        /* Unmuting once the call is over */
+    guint close_id;         /* Closing the source kept after the AirPods left */
 
     GHashTable *links;      /* Links leaving our source (ids) */
     bool capturing;
@@ -309,8 +316,10 @@ static gboolean stop_cb(gpointer user_data)
 {
     HdMic *mic = user_data;
     mic->stop_id = 0;
-    if (g_hash_table_size(mic->links) == 0)
+    if (g_hash_table_size(mic->links) == 0) {
         stop_capture(mic);
+        update(mic);   /* Kept for it after the AirPods left: no more */
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -437,14 +446,41 @@ static bool pipewire_open(HdMic *mic)
     return true;
 }
 
-/* The source exists while the option is on and the AirPods connected */
+static void cancel_close(HdMic *mic)
+{
+    if (mic->close_id > 0) {
+        g_source_remove(mic->close_id);
+        mic->close_id = 0;
+    }
+}
+
+static gboolean close_cb(gpointer user_data)
+{
+    HdMic *mic = user_data;
+    mic->close_id = 0;
+    g_message("HD microphone: the AirPods did not come back, removing the source");
+    pipewire_close(mic);
+    return G_SOURCE_REMOVE;
+}
+
+/* The source exists while the option is on and the AirPods connected, and
+ * for a while after they left if an application records (silence meanwhile) */
 static void update(HdMic *mic)
 {
-    bool wanted = mic->enabled && mic->connected;
-    if (wanted && mic->core == NULL)
-        pipewire_open(mic);
-    else if (!wanted)
+    if (mic->enabled && mic->connected) {
+        cancel_close(mic);
+        if (mic->core == NULL)
+            pipewire_open(mic);
+    } else if (mic->enabled && mic->capturing) {
+        if (mic->close_id == 0) {
+            g_message("HD microphone: AirPods gone while recording, keeping the source %d s",
+                      HD_MIC_KEEP_MS / 1000);
+            mic->close_id = g_timeout_add(HD_MIC_KEEP_MS, close_cb, mic);
+        }
+    } else {
+        cancel_close(mic);
         pipewire_close(mic);
+    }
 }
 
 /* ============================================================================
@@ -517,6 +553,7 @@ void hd_mic_free(HdMic *mic)
     if (mic->retry_id > 0)
         g_source_remove(mic->retry_id);
     cancel_stop(mic);
+    cancel_close(mic);
     pipewire_close(mic);
     if (mic->loop_source > 0)
         g_source_remove(mic->loop_source);
@@ -567,6 +604,10 @@ void hd_mic_set_connected(HdMic *mic, bool connected)
     mic->connected = connected;
     mic->ready = false;
     update(mic);
+    /* Back while the source was kept: announced again, as a new recording
+     * (the settings it changes on the AirPods were reset on connection) */
+    if (connected && mic->capturing)
+        mic->callbacks.capture_changed(true, mic->user_data);
 }
 
 void hd_mic_set_ready(HdMic *mic)
@@ -576,6 +617,7 @@ void hd_mic_set_ready(HdMic *mic)
     mic->ready = true;
     if (mic->capturing) {
         g_message("HD microphone: AirPods ready, starting their stream");
+        avcodec_flush_buffers(mic->codec);   /* A new stream, after a drop */
         mic->callbacks.send(AAP_PKT_MIC_START, AAP_MIC_START_SIZE, mic->user_data);
     }
 }

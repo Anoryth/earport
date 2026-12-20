@@ -26,7 +26,8 @@
 typedef struct {
     /* Send a packet to the AirPods */
     void (*send)(const uint8_t *data, size_t len, void *user_data);
-    /* The AirPods' stream started (an application records) or stopped */
+    /* The AirPods' stream started (an application records) or stopped;
+     * started again when the AirPods come back while it still records */
     void (*capture_changed)(bool capturing, void *user_data);
 } HdMicCallbacks;
 
