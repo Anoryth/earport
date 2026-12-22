@@ -304,8 +304,10 @@ static void set_ca_off_for_mic(Controls *c, const char *address, bool off)
     dbus_service_emit_properties_changed(c->device->dbus, "ConversationalAwareness");
 }
 
-void controls_restore_ca(Controls *c)
+static void restore_ca(Controls *c)
 {
+    c->ca_resent = false;
+
     /* Dropped while recording: the profile remembers, for the next connection */
     if (!aap_link_is_connected(c->link))
         return;
@@ -321,11 +323,26 @@ void controls_mic_capture_changed(Controls *c, bool capturing)
 {
     const char *address = c->device->state->device_address;
     if (!capturing) {
-        controls_restore_ca(c);
+        restore_ca(c);
         return;
     }
     if (c->device->state->conversational_awareness && address != NULL && address[0] != '\0')
         set_ca_off_for_mic(c, address, true);
+}
+
+void controls_ready(Controls *c, bool capturing)
+{
+    c->ca_resent = false;
+    controls_mic_capture_changed(c, capturing);
+}
+
+void controls_ca_announced(Controls *c, bool capturing)
+{
+    if (!capturing || c->ca_resent || !c->device->state->conversational_awareness)
+        return;
+    c->ca_resent = true;
+    g_message("Conversation Awareness still on while recording: turning it off again");
+    controls_mic_capture_changed(c, true);
 }
 
 void controls_init(Controls *c, Device *device, AapLink *link, DbusService *dbus)
@@ -335,6 +352,7 @@ void controls_init(Controls *c, Device *device, AapLink *link, DbusService *dbus
     c->saved_settings_id = 0;
     c->adaptive_check_id = 0;
     c->adaptive_resent = false;
+    c->ca_resent = false;
 
     const DbusDeviceCallbacks callbacks = {
         .noise_control = on_set_noise_control,

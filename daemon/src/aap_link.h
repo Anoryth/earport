@@ -25,6 +25,9 @@ typedef struct {
     void (*disconnected)(void *user_data);
     /* A packet the parser understood */
     void (*packet)(const AapParsedPacket *packet, void *user_data);
+    /* The AirPods sent their first battery on this link, silently re-opened
+     * or not: they ignore the commands sent earlier (optional) */
+    void (*ready)(void *user_data);
 } AapLinkCallbacks;
 
 typedef struct AapLink AapLink;
@@ -39,6 +42,9 @@ void aap_link_device_connected(AapLink *link, const char *address, const char *n
 void aap_link_device_disconnected(AapLink *link);
 
 bool aap_link_is_connected(AapLink *link);
+
+/* Connected, and past the ready callback */
+bool aap_link_is_ready(AapLink *link);
 
 /* Queue a packet, sent after the previous ones with a short gap; false
  * when the link is down */

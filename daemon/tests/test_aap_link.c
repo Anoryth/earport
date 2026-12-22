@@ -27,6 +27,7 @@ typedef struct {
     int connected;
     int disconnected;
     int batteries;
+    int ready;
     AapLink *link;
 } Fixture;
 
@@ -61,6 +62,13 @@ static void on_packet(const AapParsedPacket *packet, void *user_data)
         f->batteries++;
 }
 
+static void on_ready(void *user_data)
+{
+    Fixture *f = user_data;
+    g_assert_true(aap_link_is_ready(f->link));
+    f->ready++;
+}
+
 static void fixture_setup(Fixture *f, gconstpointer data)
 {
     (void)data;
@@ -68,6 +76,7 @@ static void fixture_setup(Fixture *f, gconstpointer data)
         .connected = on_connected,
         .disconnected = on_disconnected,
         .packet = on_packet,
+        .ready = on_ready,
     };
 
     fake_bt_reset();
@@ -155,6 +164,25 @@ static void test_battery_stops_retries(Fixture *f, gconstpointer data)
     run_for(8 * RETRY_MS);
     g_assert_cmpuint(SET_FEATURES(), ==, 1);
     g_assert_cmpint(fake_bt.connect_count, ==, 1);
+}
+
+/* Ready at the first battery of each link, not at the others */
+static void test_ready_once_per_link(Fixture *f, gconstpointer data)
+{
+    (void)data;
+
+    for (int i = 1; i <= 2; i++) {
+        aap_link_device_connected(f->link, ADDRESS, "AirPods Pro");
+        g_assert_false(aap_link_is_ready(f->link));
+        fake_bt_receive(features_ack, sizeof(features_ack));
+        g_assert_cmpint(f->ready, ==, i - 1);
+        fake_bt_receive(battery, sizeof(battery));
+        fake_bt_receive(battery, sizeof(battery));
+        g_assert_cmpint(f->ready, ==, i);
+        aap_link_device_disconnected(f->link);
+        RUN_UNTIL(f->disconnected == i);
+        g_assert_false(aap_link_is_ready(f->link));
+    }
 }
 
 /* Notification requests not sent right after SET_FEATURES: retries send
@@ -473,6 +501,7 @@ int main(int argc, char *argv[])
 
     ADD("/link/handshake", test_handshake);
     ADD("/link/battery-stops-retries", test_battery_stops_retries);
+    ADD("/link/ready-once-per-link", test_ready_once_per_link);
     ADD("/link/features-ack-requests-again", test_features_ack_requests_again);
     ADD("/link/proximity-keys-requested", test_proximity_keys_requested);
     ADD("/link/silent-reopen", test_silent_reopen);

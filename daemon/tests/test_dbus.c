@@ -49,8 +49,13 @@ static void on_link_connected(const char *address, const char *name, void *user_
 {
     Fixture *f = user_data;
     device_session_started(&f->device, address, name);
-    controls_send_saved_settings(&f->controls, address);
-    controls_restore_ca(&f->controls);
+}
+
+static void on_link_ready(void *user_data)
+{
+    Fixture *f = user_data;
+    controls_send_saved_settings(&f->controls, f->state.device_address);
+    controls_ready(&f->controls, false);
 }
 
 static void on_link_disconnected(void *user_data)
@@ -249,6 +254,7 @@ static void fixture_setup(Fixture *f, gconstpointer data)
         .connected = on_link_connected,
         .disconnected = on_link_disconnected,
         .packet = on_link_packet,
+        .ready = on_link_ready,
     };
 
     fake_bt_reset();
@@ -832,6 +838,27 @@ static void test_mic_turns_ca_off(Fixture *f, gconstpointer data)
     g_assert_cmpuint(fake_bt_count_sent(ca_on, sizeof(ca_on)), ==, 1);
 }
 
+/* Announced on while recording (command missed): off again, only once */
+static void test_mic_ca_off_again(Fixture *f, gconstpointer data)
+{
+    (void)data;
+    const uint8_t ca_off[] = { 0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x28, 0x02, 0x00, 0x00, 0x00 };
+
+    connect_airpods(f);
+    RUN_UNTIL(get_bool(f, "ConversationalAwareness"));
+    controls_ca_announced(&f->controls, false);
+    controls_mic_capture_changed(&f->controls, true);
+    RUN_UNTIL(fake_bt_count_sent(ca_off, sizeof(ca_off)) == 1);
+
+    for (int i = 0; i < 2; i++) {
+        RECEIVE(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x28, 0x01, 0x00, 0x00, 0x00);
+        RUN_UNTIL(get_bool(f, "ConversationalAwareness"));
+        controls_ca_announced(&f->controls, true);
+        run_for(50);
+        g_assert_cmpuint(fake_bt_count_sent(ca_off, sizeof(ca_off)), ==, 2);
+    }
+}
+
 /* Off already: recording leaves it off, stopping doesn't turn it on */
 static void test_mic_keeps_ca_off(Fixture *f, gconstpointer data)
 {
@@ -863,6 +890,10 @@ static void test_mic_ca_restored_on_connection(Fixture *f, gconstpointer data)
     RUN_UNTIL(received(f, "DeviceDisconnected"));
     g_assert_cmpuint(fake_bt_count_sent(ca_on, sizeof(ca_on)), ==, 0);
 
+    /* Not before the AirPods are ready: they would ignore it */
+    aap_link_device_connected(f->link, ADDRESS, "AirPods Pro");
+    run_for(50);
+    g_assert_cmpuint(fake_bt_count_sent(ca_on, sizeof(ca_on)), ==, 0);
     connect_airpods(f);
     assert_sent(ca_on, sizeof(ca_on));
     g_assert_true(config_load_device_profile(ADDRESS, &profile));
@@ -905,6 +936,7 @@ int main(int argc, char *argv[])
     ADD("/dbus/recording-client-gone", test_recording_client_gone);
     ADD("/dbus/disconnect-announces-reset", test_disconnect_announces_reset);
     ADD("/dbus/mic-turns-ca-off", test_mic_turns_ca_off);
+    ADD("/dbus/mic-ca-off-again", test_mic_ca_off_again);
     ADD("/dbus/mic-keeps-ca-off", test_mic_keeps_ca_off);
     ADD("/dbus/mic-ca-restored-on-connection", test_mic_ca_restored_on_connection);
 

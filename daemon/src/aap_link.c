@@ -375,12 +375,16 @@ static void on_bt_data_received(const uint8_t *data, size_t len, void *user_data
         return;
     }
 
+    bool ready = false;
     if (packet.type == AAP_PKT_TYPE_BATTERY) {
+        ready = !link->battery_received;
         link->battery_received = true;
         cancel_notif_retry(link);
     }
 
     link->callbacks.packet(&packet, link->user_data);
+    if (ready && link->callbacks.ready != NULL)
+        link->callbacks.ready(link->user_data);
 }
 
 static void on_bt_state_changed(BluetoothState state, const char *error, void *user_data)
@@ -555,6 +559,11 @@ void aap_link_device_disconnected(AapLink *link)
 bool aap_link_is_connected(AapLink *link)
 {
     return link->bt_conn != NULL && bt_connection_is_connected(link->bt_conn);
+}
+
+bool aap_link_is_ready(AapLink *link)
+{
+    return aap_link_is_connected(link) && link->battery_received;
 }
 
 bool aap_link_send(AapLink *link, const uint8_t *data, size_t len)

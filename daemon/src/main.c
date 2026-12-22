@@ -210,12 +210,14 @@ static void send_stem_presses(void);
 static void hd_mic_capture_changed(bool capturing, void *user_data)
 {
     (void)user_data;
+    if (app.stopping)
+        return;   /* The other modules are gone already */
     app.mic_capturing = capturing;
     if (!capturing)
         app.mic_capture_end_us = g_get_monotonic_time();
     tipi_set_recording(app.tipi, capturing);
-    if (!app.state.connected || app.stopping)
-        return;   /* The profile remembers, for the next connection */
+    if (!aap_link_is_ready(app.link))
+        return;   /* on_link_ready does it, the profile remembers */
 
     controls_mic_capture_changed(&app.controls, capturing);
     send_stem_presses();
@@ -328,6 +330,9 @@ static void on_link_packet(const AapParsedPacket *pkt, void *user_data)
 
     device_handle_packet(&app.device, pkt);
 
+    if (pkt->type == AAP_PKT_TYPE_CONV_AWARENESS)
+        controls_ca_announced(&app.controls, app.mic_capturing);
+
     if (pkt->type == AAP_PKT_TYPE_BATTERY) {
         publish_battery();
         hd_mic_set_ready(app.hd_mic);
@@ -388,16 +393,20 @@ static void on_link_connected(const char *address, const char *name, void *user_
     /* Once announced: clients tell a reconnection by it */
     tipi_link_opened(app.tipi);
     relink_link_opened(app.relink);
-    controls_send_saved_settings(&app.controls, address);
-    if (app.config.stem_track_controls || app.recording)
-        send_stem_presses();
-    /* Before the source is back: a recording going on turns it off again */
-    controls_restore_ca(&app.controls);
     hd_mic_name_changed(NULL);
     hd_mic_set_connected(app.hd_mic, true);
     /* Not the case of these AirPods */
     if (!connected_are_watched())
         on_case_battery(-1, false, NULL);
+}
+
+static void on_link_ready(void *user_data)
+{
+    (void)user_data;
+    controls_send_saved_settings(&app.controls, app.state.device_address);
+    if (app.config.stem_track_controls || app.recording || app.mic_capturing)
+        send_stem_presses();
+    controls_ready(&app.controls, app.mic_capturing);
 }
 
 /* ============================================================================
@@ -938,6 +947,7 @@ int main(int argc, char *argv[])
         .connected = on_link_connected,
         .disconnected = on_link_disconnected,
         .packet = on_link_packet,
+        .ready = on_link_ready,
     };
     app.link = aap_link_new(&link_callbacks, NULL);
     controls_init(&app.controls, &app.device, app.link, app.dbus_service);
