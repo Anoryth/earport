@@ -31,6 +31,8 @@
 #define AAP_OPCODE_CONTROL       0x09
 #define AAP_OPCODE_AUDIO_SOURCE  0x0E
 #define AAP_OPCODE_HOSTS         0x2E
+#define AAP_OPCODE_RELAY_TO      0x10
+#define AAP_OPCODE_RELAY_FROM    0x11
 #define AAP_OPCODE_PRIORITY_LIST 0x14
 #define AAP_OPCODE_SMART_ROUTING 0x44
 #define AAP_OPCODE_NOTIFICATIONS 0x0F
@@ -124,6 +126,7 @@ typedef enum {
     AAP_PKT_TYPE_HOSTS,
     AAP_PKT_TYPE_MIC_AUDIO,
     AAP_PKT_TYPE_MIC_WANTED,    /* Another device wants them: stop the microphone */
+    AAP_PKT_TYPE_HANDOVER_REQUEST,
     AAP_PKT_TYPE_STEM_PRESS,
 } AapPacketType;
 
@@ -240,6 +243,15 @@ typedef struct {
     size_t len;
 } AapMicAudio;
 
+/* Another device asks this one for the AirPods, through them. The id is
+ * given back as received, in its encoding. */
+typedef struct {
+    char address[18];
+    uint32_t score;
+    uint8_t id[9];
+    uint8_t id_len;
+} AapHandoverRequest;
+
 /* Parse result union */
 typedef struct {
     AapPacketType type;
@@ -259,6 +271,7 @@ typedef struct {
         AapAudioSource audio_source;
         AapHosts hosts;
         AapMicAudio mic_audio;
+        AapHandoverRequest handover_request;
     } data;
 } AapParsedPacket;
 
@@ -376,6 +389,22 @@ void aap_build_smart_routing_state(uint8_t state, uint32_t unix_time, uint8_t *b
 #define AAP_PRIORITY_LIST_MAX_HOSTS 2
 #define AAP_PRIORITY_LIST_MAX_SIZE (7 + 6 * AAP_PRIORITY_LIST_MAX_HOSTS)
 size_t aap_build_priority_list(const char *const *addresses, size_t count, uint8_t *buffer);
+
+/* Messages to another Apple device through the AirPods, as a Mac sends them:
+ * how much this computer needs them, and the answer when the other device
+ * asks for them. Both return the size, 0 for a bad address. */
+#define AAP_RELAY_MAX_SIZE 192
+#define AAP_SCORE_IDLE      100
+#define AAP_SCORE_RECORDING 501
+typedef enum {
+    AAP_HANDOVER_ACCEPTED = 1,
+    AAP_HANDOVER_SAME_PRIORITY = 2,     /* Refused too */
+    AAP_HANDOVER_REFUSED = 3,
+} AapHandoverAnswer;
+size_t aap_build_relay_state(const char *to, const char *my_address, bool recording,
+                             uint8_t *buffer);
+size_t aap_build_relay_answer(const AapHandoverRequest *request, bool recording,
+                              AapHandoverAnswer answer, uint8_t *buffer);
 
 /**
  * Build conversational awareness command

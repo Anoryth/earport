@@ -19,7 +19,7 @@
 
 typedef struct {
     int sent;
-    uint8_t last[32];
+    uint8_t last[AAP_RELAY_MAX_SIZE];
     size_t last_len;
     int reconnects;
     int reconnecting;           /* Times announced, and ended */
@@ -475,6 +475,59 @@ static void test_alone_dropped_or_recording(void)
     tipi_free(tipi);
 }
 
+/* The other device knows when this computer records, and is refused the
+ * AirPods meanwhile, not afterwards */
+static void test_recording_announced(void)
+{
+    Calls calls = { 0 };
+    Tipi *tipi = new_session(&calls);
+    AapHosts both = table(2, 0x07, 2, 0x11);
+    tipi_hosts_changed(tipi, &both, ME);
+    int sent = calls.sent;                  /* The list */
+
+    uint8_t expected[AAP_RELAY_MAX_SIZE];
+    size_t len = aap_build_relay_state(PHONE, ME, true, expected);
+    tipi_set_recording(tipi, true);
+    g_assert_cmpint(calls.sent, ==, sent + 1);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+    tipi_hosts_changed(tipi, &both, ME);    /* Once */
+    g_assert_cmpint(calls.sent, ==, sent + 1);
+
+    AapHandoverRequest request = { .address = PHONE, .score = 301, .id = { 0x09 }, .id_len = 1 };
+    len = aap_build_relay_answer(&request, true, AAP_HANDOVER_REFUSED, expected);
+    tipi_handover_requested(tipi, &request);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+    request.score = 801;                    /* More than a recording */
+    len = aap_build_relay_answer(&request, true, AAP_HANDOVER_ACCEPTED, expected);
+    tipi_handover_requested(tipi, &request);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+
+    /* It left and came back: told again */
+    AapHosts alone = table(2, 0x07, 0, 0x01);
+    tipi_hosts_changed(tipi, &alone, ME);
+    sent = calls.sent;
+    tipi_hosts_changed(tipi, &both, ME);
+    g_assert_cmpint(calls.sent, >, sent);
+    len = aap_build_relay_state(PHONE, ME, true, expected);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+
+    tipi_set_recording(tipi, false);
+    len = aap_build_relay_state(PHONE, ME, false, expected);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+    request.score = 301;
+    len = aap_build_relay_answer(&request, false, AAP_HANDOVER_ACCEPTED, expected);
+    tipi_handover_requested(tipi, &request);
+    g_assert_cmpmem(calls.last, calls.last_len, expected, len);
+
+    /* Switching turned off: nothing said */
+    tipi_set_enabled(tipi, false);
+    sent = calls.sent;
+    tipi_set_recording(tipi, true);
+    tipi_handover_requested(tipi, &request);
+    g_assert_cmpint(calls.sent, ==, sent);
+    tipi_free(tipi);
+}
+
 /* An iPhone wanted the AirPods while the HD microphone recorded: they are
  * reconnected for it, never during the recording nor while a player plays */
 static void test_wanted_while_recording(void)
@@ -533,6 +586,7 @@ int main(int argc, char *argv[])
     g_test_add_func("/tipi/alone-playing", test_alone_playing);
     g_test_add_func("/tipi/alone-after-phone", test_alone_after_phone);
     g_test_add_func("/tipi/alone-dropped-or-recording", test_alone_dropped_or_recording);
+    g_test_add_func("/tipi/recording-announced", test_recording_announced);
     g_test_add_func("/tipi/wanted-while-recording", test_wanted_while_recording);
 
     return g_test_run();

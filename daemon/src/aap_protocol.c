@@ -36,6 +36,7 @@ const uint8_t AAP_PKT_MIC_STOP[AAP_MIC_STOP_SIZE] = {
     0x04, 0x00, 0x04, 0x00, AAP_OPCODE_MIC_STREAM, 0x00, 0x00, 0x00, 0x02, 0x00, 0x03, 0x01
 };
 
+#define RELAY_HEADER_SIZE 15
 #define MIC_AUDIO_HEADER_SIZE 22
 #define MIC_FRAME_HEADER_SIZE 5   /* Timestamp (4), length (1) */
 
@@ -400,6 +401,59 @@ static AapParseResult parse_control_packet(const uint8_t *data, size_t len, AapP
     }
 }
 
+/* The value after a key of an OPACK dictionary, encoding included; NULL
+ * unless it is an unsigned integer.
+ * shortcut: looks for the key instead of reading the whole dictionary, write
+ * a real reader if other messages are needed. */
+static const uint8_t *relay_integer(const uint8_t *data, size_t len, const char *key,
+                                    size_t *size)
+{
+    size_t key_len = strlen(key);
+    for (size_t i = 0; i + 1 + key_len < len; i++) {
+        if (data[i] != 0x40 + key_len || memcmp(data + i + 1, key, key_len) != 0)
+            continue;
+        const uint8_t *value = data + i + 1 + key_len;
+        if (*value >= 0x08 && *value <= 0x2F)       /* 0 to 39 */
+            *size = 1;
+        else if (*value >= 0x30 && *value <= 0x33)  /* 1, 2, 4 or 8 bytes, LE */
+            *size = 1 + ((size_t)1 << (*value - 0x30));
+        else
+            return NULL;
+        return value + *size <= data + len ? value : NULL;
+    }
+    return NULL;
+}
+
+/* 04 00 04 00 11 00 [address, reversed] [length, LE] 01 [OPACK dictionary] */
+static AapParseResult parse_relay(const uint8_t *data, size_t len, AapParsedPacket *result)
+{
+    static const char wanted[] = "\x59" "audioRoutingHijackRequest" "\x01";
+    if (len < RELAY_HEADER_SIZE || data[14] != 0x01)
+        return AAP_PARSE_UNKNOWN_OPCODE;
+    const uint8_t *message = data + RELAY_HEADER_SIZE;
+    size_t message_len = len - RELAY_HEADER_SIZE;
+
+    bool request = false;
+    for (size_t i = 0; !request && i + sizeof(wanted) - 1 <= message_len; i++)
+        request = memcmp(message + i, wanted, sizeof(wanted) - 1) == 0;
+    size_t id_len, score_len;
+    const uint8_t *id = relay_integer(message, message_len, "audioRoutingRequestID", &id_len);
+    const uint8_t *score = relay_integer(message, message_len, "audioRoutingScore", &score_len);
+    if (!request || id == NULL || score == NULL)
+        return AAP_PARSE_UNKNOWN_OPCODE;
+
+    AapHandoverRequest *out = &result->data.handover_request;
+    result->type = AAP_PKT_TYPE_HANDOVER_REQUEST;
+    snprintf(out->address, sizeof(out->address), "%02X:%02X:%02X:%02X:%02X:%02X",
+             data[11], data[10], data[9], data[8], data[7], data[6]);
+    memcpy(out->id, id, id_len);
+    out->id_len = (uint8_t)id_len;
+    out->score = score_len == 1 ? (uint32_t)(score[0] - 0x08) : 0;
+    for (size_t i = 1; i < score_len && i <= 4; i++)
+        out->score |= (uint32_t)score[i] << (8 * (i - 1));
+    return AAP_PARSE_OK;
+}
+
 AapParseResult aap_parse_packet(const uint8_t *data, size_t len, AapParsedPacket *result)
 {
     if (!aap_has_valid_header(data, len))
@@ -457,6 +511,9 @@ AapParseResult aap_parse_packet(const uint8_t *data, size_t len, AapParsedPacket
     case AAP_OPCODE_METADATA:
         result->type = AAP_PKT_TYPE_METADATA;
         return aap_parse_metadata(data, len, &result->data.metadata);
+
+    case AAP_OPCODE_RELAY_FROM:
+        return parse_relay(data, len, result);
 
     case AAP_OPCODE_MIC_STREAM:
         /* The bytes of our own MIC_STOP; their answer to it ends in 04 01 */
@@ -554,6 +611,19 @@ void aap_build_smart_routing_state(uint8_t state, uint32_t unix_time, uint8_t *b
     memcpy(buffer, msg, sizeof(msg));
 }
 
+static bool put_address(const char *address, uint8_t *buffer)
+{
+    unsigned int b[6];
+    char end;
+    if (address == NULL ||
+        sscanf(address, "%2x:%2x:%2x:%2x:%2x:%2x%c",
+               &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &end) != 6)
+        return false;
+    for (int i = 0; i < 6; i++)
+        buffer[i] = (uint8_t)b[5 - i];
+    return true;
+}
+
 /* 04 00 04 00 14 00 [count] [address, reversed]... */
 size_t aap_build_priority_list(const char *const *addresses, size_t count, uint8_t *buffer)
 {
@@ -564,16 +634,78 @@ size_t aap_build_priority_list(const char *const *addresses, size_t count, uint8
     memcpy(buffer, header, sizeof(header));
     buffer[6] = (uint8_t)count;
     for (size_t i = 0; i < count; i++) {
-        unsigned int b[6];
-        char end;
-        if (addresses[i] == NULL ||
-            sscanf(addresses[i], "%2x:%2x:%2x:%2x:%2x:%2x%c",
-                   &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &end) != 6)
+        if (!put_address(addresses[i], buffer + 7 + i * 6))
             return 0;
-        for (int j = 0; j < 6; j++)
-            buffer[7 + i * 6 + j] = (uint8_t)b[5 - j];
     }
     return 7 + count * 6;
+}
+
+/* Up to 32 characters */
+static uint8_t *put_text(uint8_t *at, const char *text)
+{
+    size_t len = strlen(text);
+    *at++ = (uint8_t)(0x40 + len);
+    memcpy(at, text, len);
+    return at + len;
+}
+
+static uint8_t *put_score(uint8_t *at, bool recording)
+{
+    if (recording) {
+        *at++ = 0x31;
+        *at++ = AAP_SCORE_RECORDING & 0xFF;
+        *at++ = AAP_SCORE_RECORDING >> 8;
+    } else {
+        *at++ = 0x30;
+        *at++ = AAP_SCORE_IDLE;
+    }
+    return at;
+}
+
+/* 04 00 04 00 10 00 [address, reversed] [length, LE] 01 [OPACK dictionary];
+ * the dictionary is written already, up to end */
+static size_t finish_relay(const char *to, uint8_t *buffer, const uint8_t *end)
+{
+    const uint8_t header[] = { 0x04, 0x00, 0x04, 0x00, AAP_OPCODE_RELAY_TO, 0x00 };
+    memcpy(buffer, header, sizeof(header));
+    if (!put_address(to, buffer + 6))
+        return 0;
+    size_t len = (size_t)(end - buffer);
+    buffer[12] = (uint8_t)(len - 14);
+    buffer[13] = 0x00;
+    buffer[14] = 0x01;
+    return len;
+}
+
+size_t aap_build_relay_state(const char *to, const char *my_address, bool recording,
+                             uint8_t *buffer)
+{
+    uint8_t parsed[6];
+    if (!put_address(my_address, parsed))
+        return 0;
+
+    /* A Mac's own values, the only ones known to work */
+    uint8_t *at = buffer + RELAY_HEADER_SIZE;
+    *at++ = 0xE5;
+    at = put_text(put_text(at, "playingApp"), recording ? "com.apple.QuickTimePlayerX" : "NA");
+    at = put_text(put_text(at, "hostStreamingState"), recording ? "YES" : "NO");
+    at = put_text(put_text(at, "btAddress"), my_address);
+    at = put_text(put_text(at, "btName"), "Mac");
+    at = put_score(put_text(at, "otherDeviceAudioCategory"), recording);
+    return finish_relay(to, buffer, at);
+}
+
+size_t aap_build_relay_answer(const AapHandoverRequest *request, bool recording,
+                              AapHandoverAnswer answer, uint8_t *buffer)
+{
+    uint8_t *at = buffer + RELAY_HEADER_SIZE;
+    *at++ = 0xE3;
+    at = put_score(put_text(at, "remotescore"), recording);
+    at = put_text(at, "audioRoutingRequestID");
+    memcpy(at, request->id, request->id_len);
+    at = put_text(at + request->id_len, "audioRoutingHijackAnswer");
+    *at++ = (uint8_t)(0x08 + answer);
+    return finish_relay(request->address, buffer, at);
 }
 
 void aap_build_conv_awareness_cmd(bool enable, uint8_t *buffer)

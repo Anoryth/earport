@@ -85,6 +85,9 @@ struct Tipi {
     bool in_case;               /* A pod is in the case */
     bool alone_waiting;         /* Alone, the pods still in the case */
     bool recording;             /* An application records from them */
+    char my_address[18];
+    bool announced;             /* The other device knows this computer */
+    bool announced_recording;   /* What it was told last */
     bool blocked;               /* Another device wanted them meanwhile */
     guint unblock_id;           /* Reconnecting for it, after the recording */
 
@@ -146,6 +149,7 @@ static void reset_session(Tipi *tipi)
     tipi->primary_out_us = 0;
     tipi->in_case = false;
     tipi->alone_waiting = false;
+    tipi->announced = false;
 }
 
 Tipi *tipi_new(const TipiCallbacks *callbacks, void *user_data)
@@ -241,6 +245,41 @@ static void update_list(Tipi *tipi, const char *my_address)
     tipi->lists++;
 }
 
+/* Tell the other device when an application starts recording, and stops.
+ * Nothing before the first recording: handing over works without it. */
+static void announce(Tipi *tipi)
+{
+    if (!tipi->enabled || !tipi->other_connected || tipi->my_address[0] == '\0' ||
+        (tipi->announced ? tipi->announced_recording == tipi->recording : !tipi->recording))
+        return;
+
+    uint8_t packet[AAP_RELAY_MAX_SIZE];
+    size_t len = aap_build_relay_state(tipi->other, tipi->my_address, tipi->recording, packet);
+    if (len == 0 || !tipi->callbacks.send(packet, len, tipi->user_data))
+        return;
+    g_message("Telling the other device that this computer %s",
+              tipi->recording ? "records" : "no longer records");
+    tipi->announced = true;
+    tipi->announced_recording = tipi->recording;
+}
+
+void tipi_handover_requested(Tipi *tipi, const AapHandoverRequest *request)
+{
+    if (!tipi->enabled)
+        return;
+    AapHandoverAnswer answer = !tipi->recording || request->score > AAP_SCORE_RECORDING
+                                   ? AAP_HANDOVER_ACCEPTED
+                               : request->score == AAP_SCORE_RECORDING
+                                   ? AAP_HANDOVER_SAME_PRIORITY
+                                   : AAP_HANDOVER_REFUSED;
+    uint8_t packet[AAP_RELAY_MAX_SIZE];
+    size_t len = aap_build_relay_answer(request, tipi->recording, answer, packet);
+    g_message("The other device asks for the AirPods (score %u): %s", request->score,
+              answer == AAP_HANDOVER_ACCEPTED ? "accepted" : "refused, recording");
+    if (len > 0)
+        tipi->callbacks.send(packet, len, tipi->user_data);
+}
+
 void tipi_hosts_changed(Tipi *tipi, const AapHosts *hosts, const char *my_address)
 {
     tipi->known = false;
@@ -264,6 +303,11 @@ void tipi_hosts_changed(Tipi *tipi, const AapHosts *hosts, const char *my_addres
     }
     if (tipi->enabled && tipi->known && tipi->partner[0] != '\0')
         update_list(tipi, my_address);
+
+    g_strlcpy(tipi->my_address, my_address, sizeof(tipi->my_address));
+    if (!tipi->other_connected)
+        tipi->announced = false;    /* Told again when it comes back */
+    announce(tipi);
 }
 
 void tipi_ear_changed(Tipi *tipi, bool primary_in, bool secondary_in, bool in_case)
@@ -370,6 +414,7 @@ void tipi_set_recording(Tipi *tipi, bool recording)
     cancel_unblock(tipi);
     if (!recording && tipi->blocked)
         tipi->unblock_id = g_timeout_add(TIPI_UNBLOCK_MS, on_unblock, tipi);
+    announce(tipi);
 }
 
 void tipi_mic_wanted(Tipi *tipi)

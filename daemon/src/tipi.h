@@ -19,7 +19,9 @@
  *   once, whether one is around or not (the user turned switching on), but
  *   not if something already plays here; not again until the AirPods leave
  *   by themselves or the other device is seen;
- * - another device wanted them while the HD microphone recorded: it gets no
+ * - the HD microphone records: tell the other device, which then asks before
+ *   taking them, and refuse;
+ * - another device wanted them all the same: it gets no
  *   sound, even once the recording is over, until this computer's link
  *   drops. The recording goes on; reconnect after it, once nothing plays
  *   here (the sound would move to the speakers meanwhile).
@@ -82,6 +84,9 @@ void tipi_link_closed(Tipi *tipi, bool left);
 /* An application records from the AirPods (HD microphone): no reconnection
  * for being alone meanwhile */
 void tipi_set_recording(Tipi *tipi, bool recording);
+
+/* The other device asks for the AirPods */
+void tipi_handover_requested(Tipi *tipi, const AapHandoverRequest *request);
 
 /* The AirPods asked to stop the HD microphone, for another device */
 void tipi_mic_wanted(Tipi *tipi);

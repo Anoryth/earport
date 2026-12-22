@@ -314,6 +314,10 @@ static void on_link_packet(const AapParsedPacket *pkt, void *user_data)
         hd_mic_audio(app.hd_mic, &pkt->data.mic_audio);
         return;
     }
+    if (pkt->type == AAP_PKT_TYPE_HANDOVER_REQUEST) {
+        tipi_handover_requested(app.tipi, &pkt->data.handover_request);
+        return;
+    }
     if (pkt->type == AAP_PKT_TYPE_MIC_WANTED) {
         tipi_mic_wanted(app.tipi);
         return;
