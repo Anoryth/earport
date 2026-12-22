@@ -145,6 +145,8 @@ typedef struct {
     bool secondary_in_ear;
     bool primary_in_case;
     bool secondary_in_case;
+    uint8_t primary_status;     /* Raw AAP_EAR_* byte (others seen: logged) */
+    uint8_t secondary_status;
 } AapEarDetectionData;
 
 /* Parsed metadata */

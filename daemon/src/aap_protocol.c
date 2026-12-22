@@ -175,6 +175,8 @@ AapParseResult aap_parse_ear_detection(const uint8_t *data, size_t len, AapEarDe
     ear->secondary_in_ear = (secondary_status == AAP_EAR_IN_EAR);
     ear->primary_in_case = (primary_status == AAP_EAR_IN_CASE);
     ear->secondary_in_case = (secondary_status == AAP_EAR_IN_CASE);
+    ear->primary_status = primary_status;
+    ear->secondary_status = secondary_status;
 
     return AAP_PARSE_OK;
 }

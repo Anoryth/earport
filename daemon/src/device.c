@@ -143,6 +143,19 @@ void device_session_ended(Device *dev)
  * Packets from the AirPods
  * ========================================================================== */
 
+/* An undocumented value (a pod that lost its link?) is shown raw */
+static const char *ear_status_name(uint8_t status, char buf[8])
+{
+    switch (status) {
+    case AAP_EAR_IN_EAR:  return "in";
+    case AAP_EAR_OUT:     return "out";
+    case AAP_EAR_IN_CASE: return "case";
+    default:
+        g_snprintf(buf, 8, "0x%02X", status);
+        return buf;
+    }
+}
+
 void device_handle_packet(Device *dev, const AapParsedPacket *pkt)
 {
     switch (pkt->type) {
@@ -189,9 +202,10 @@ void device_handle_packet(Device *dev, const AapParsedPacket *pkt)
         bool primary_in_ear = pkt->data.ear_detection.primary_in_ear;
         bool secondary_in_ear = pkt->data.ear_detection.secondary_in_ear;
 
+        char primary[8], secondary[8];
         g_message("Ear detection: primary=%s secondary=%s",
-                  primary_in_ear ? "in" : pkt->data.ear_detection.primary_in_case ? "case" : "out",
-                  secondary_in_ear ? "in" : pkt->data.ear_detection.secondary_in_case ? "case" : "out");
+                  ear_status_name(pkt->data.ear_detection.primary_status, primary),
+                  ear_status_name(pkt->data.ear_detection.secondary_status, secondary));
 
         /* AirPods Max have a single sensor: the secondary slot always reads
          * "out", which would jam the one-out auto-pause logic. Mirror the
