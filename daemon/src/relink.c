@@ -83,7 +83,7 @@ static gboolean on_settled(gpointer user_data)
 {
     Relink *relink = user_data;
     relink->timer_id = 0;
-    g_message("Reconnecting the AirPods so that they read this computer's identity (%d left)",
+    g_message("Disconnecting the AirPods to connect them again (%d left)",
               relink->remaining);
     wait_for_step(relink, RELINK_DISCONNECTING);
     relink->callbacks.disconnect(relink->user_data);

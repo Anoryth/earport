@@ -459,6 +459,11 @@ AapParseResult aap_parse_packet(const uint8_t *data, size_t len, AapParsedPacket
         return aap_parse_metadata(data, len, &result->data.metadata);
 
     case AAP_OPCODE_MIC_STREAM:
+        /* The bytes of our own MIC_STOP; their answer to it ends in 04 01 */
+        if (len == AAP_MIC_STOP_SIZE && memcmp(data, AAP_PKT_MIC_STOP, len) == 0) {
+            result->type = AAP_PKT_TYPE_MIC_WANTED;
+            return AAP_PARSE_OK;
+        }
         /* 04 00 04 00 58 00 01 00 ...: audio; other subtypes not understood */
         if (len < MIC_AUDIO_HEADER_SIZE || data[6] != 0x01 || data[7] != 0x00)
             return AAP_PARSE_UNKNOWN_OPCODE;

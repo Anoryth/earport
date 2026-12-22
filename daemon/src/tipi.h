@@ -18,7 +18,11 @@
  *   while they are free (sending the list does not bring it). Reconnect
  *   once, whether one is around or not (the user turned switching on), but
  *   not if something already plays here; not again until the AirPods leave
- *   by themselves or the other device is seen.
+ *   by themselves or the other device is seen;
+ * - another device wanted them while the HD microphone recorded: it gets no
+ *   sound, even once the recording is over, until this computer's link
+ *   drops. The recording goes on; reconnect after it, once nothing plays
+ *   here (the sound would move to the speakers meanwhile).
  * Sending and connecting are left to the callbacks.
  */
 
@@ -43,6 +47,8 @@ typedef struct {
     /* Disconnect and connect them, so that they read this computer's
      * identity again */
     void (*relink)(void *user_data);
+    /* Whether a player plays here (optional) */
+    bool (*playing)(void *user_data);
 } TipiCallbacks;
 
 typedef struct Tipi Tipi;
@@ -76,5 +82,8 @@ void tipi_link_closed(Tipi *tipi, bool left);
 /* An application records from the AirPods (HD microphone): no reconnection
  * for being alone meanwhile */
 void tipi_set_recording(Tipi *tipi, bool recording);
+
+/* The AirPods asked to stop the HD microphone, for another device */
+void tipi_mic_wanted(Tipi *tipi);
 
 #endif /* TIPI_H */

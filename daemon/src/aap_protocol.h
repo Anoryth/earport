@@ -123,6 +123,7 @@ typedef enum {
     AAP_PKT_TYPE_AUDIO_SOURCE,
     AAP_PKT_TYPE_HOSTS,
     AAP_PKT_TYPE_MIC_AUDIO,
+    AAP_PKT_TYPE_MIC_WANTED,    /* Another device wants them: stop the microphone */
     AAP_PKT_TYPE_STEM_PRESS,
 } AapPacketType;
 

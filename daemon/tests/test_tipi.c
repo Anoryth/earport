@@ -5,7 +5,7 @@
  * Sharing the AirPods with an Apple device, with made-up addresses and the
  * delays shortened in meson.build (reconnection: 20 ms then 30 ms, giving
  * up: 150 ms, same list again: 50 ms, pods switching: 100 ms, alone
- * check: 200 ms)
+ * check: 200 ms, reconnecting after a recording: 50 ms)
  */
 
 #include <glib.h>
@@ -25,6 +25,7 @@ typedef struct {
     int reconnecting;           /* Times announced, and ended */
     int reconnected;
     int relinks;
+    bool playing;
 } Calls;
 
 static bool send_packet(const uint8_t *data, size_t len, void *user_data)
@@ -55,11 +56,17 @@ static void relink(void *user_data)
     ((Calls *)user_data)->relinks++;
 }
 
+static bool playing(void *user_data)
+{
+    return ((Calls *)user_data)->playing;
+}
+
 static const TipiCallbacks callbacks = {
     .send = send_packet,
     .reconnect = reconnect,
     .reconnecting = reconnecting,
     .relink = relink,
+    .playing = playing,
 };
 
 static void run_for(guint ms)
@@ -468,6 +475,51 @@ static void test_alone_dropped_or_recording(void)
     tipi_free(tipi);
 }
 
+/* An iPhone wanted the AirPods while the HD microphone recorded: they are
+ * reconnected for it, never during the recording nor while a player plays */
+static void test_wanted_while_recording(void)
+{
+    Calls calls = { 0 };
+    Tipi *tipi = new_session(&calls);
+    tipi_set_enabled(tipi, false);      /* Whether switching is on or not */
+
+    /* Nobody wanted them */
+    tipi_set_recording(tipi, true);
+    tipi_set_recording(tipi, false);
+    run_for(100);
+    g_assert_cmpint(calls.relinks, ==, 0);
+
+    tipi_set_recording(tipi, true);
+    tipi_mic_wanted(tipi);
+    run_for(100);
+    g_assert_cmpint(calls.relinks, ==, 0);
+
+    /* The call reopens its input at once: still recording */
+    tipi_set_recording(tipi, false);
+    tipi_set_recording(tipi, true);
+    run_for(100);
+    g_assert_cmpint(calls.relinks, ==, 0);
+
+    calls.playing = true;
+    tipi_set_recording(tipi, false);
+    run_for(150);
+    g_assert_cmpint(calls.relinks, ==, 0);
+    calls.playing = false;
+    WAIT_FOR(calls.relinks >= 1);
+    run_for(100);
+    g_assert_cmpint(calls.relinks, ==, 1);
+
+    /* The link dropped meanwhile: nothing to do any more */
+    tipi_set_recording(tipi, true);
+    tipi_mic_wanted(tipi);
+    tipi_link_closed(tipi, true);
+    tipi_link_opened(tipi);
+    tipi_set_recording(tipi, false);
+    run_for(100);
+    g_assert_cmpint(calls.relinks, ==, 1);
+    tipi_free(tipi);
+}
+
 int main(int argc, char *argv[])
 {
     g_test_init(&argc, &argv, NULL);
@@ -481,6 +533,7 @@ int main(int argc, char *argv[])
     g_test_add_func("/tipi/alone-playing", test_alone_playing);
     g_test_add_func("/tipi/alone-after-phone", test_alone_after_phone);
     g_test_add_func("/tipi/alone-dropped-or-recording", test_alone_dropped_or_recording);
+    g_test_add_func("/tipi/wanted-while-recording", test_wanted_while_recording);
 
     return g_test_run();
 }

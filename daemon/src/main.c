@@ -314,6 +314,10 @@ static void on_link_packet(const AapParsedPacket *pkt, void *user_data)
         hd_mic_audio(app.hd_mic, &pkt->data.mic_audio);
         return;
     }
+    if (pkt->type == AAP_PKT_TYPE_MIC_WANTED) {
+        tipi_mic_wanted(app.tipi);
+        return;
+    }
     if (pkt->type == AAP_PKT_TYPE_STEM_PRESS && pkt->data.stem_press == AAP_STEM_PRESS_SINGLE) {
         bool muted;
         if (hd_mic_toggle_mute(app.hd_mic, &muted))
@@ -565,6 +569,12 @@ static void tipi_relink(void *user_data)
     (void)user_data;
     /* Connected seconds ago: no need to let them settle */
     relink_start_now(app.relink, 1);
+}
+
+static bool tipi_playing(void *user_data)
+{
+    (void)user_data;
+    return app.media_control != NULL && media_control_is_playing(app.media_control);
 }
 
 static void on_airpods_disconnected(GObject *source, GAsyncResult *res, gpointer user_data)
@@ -929,6 +939,7 @@ int main(int argc, char *argv[])
         .reconnect = connect_airpods,
         .reconnecting = tipi_reconnecting,
         .relink = tipi_relink,
+        .playing = tipi_playing,
     };
     app.tipi = tipi_new(&tipi_callbacks, NULL);
     tipi_set_enabled(app.tipi, app.config.apple_handoff);

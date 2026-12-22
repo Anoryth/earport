@@ -47,6 +47,12 @@
 #define TIPI_ALONE_CHECK_MS 3000
 #endif
 
+/* The recording over, before reconnecting: a call may close and reopen its
+ * input. Checked again as often while something plays here. */
+#ifndef TIPI_UNBLOCK_MS
+#define TIPI_UNBLOCK_MS 3000
+#endif
+
 /* In the hosts table */
 #define HOST_CONNECTED 0x02     /* Status */
 #define HOST_LISTED    0x01     /* Flags: kept with the other one */
@@ -79,6 +85,8 @@ struct Tipi {
     bool in_case;               /* A pod is in the case */
     bool alone_waiting;         /* Alone, the pods still in the case */
     bool recording;             /* An application records from them */
+    bool blocked;               /* Another device wanted them meanwhile */
+    guint unblock_id;           /* Reconnecting for it, after the recording */
 
     guint reconnect_id;
     int tries;
@@ -109,6 +117,14 @@ static void cancel_alone_check(Tipi *tipi)
     if (tipi->alone_id > 0) {
         g_source_remove(tipi->alone_id);
         tipi->alone_id = 0;
+    }
+}
+
+static void cancel_unblock(Tipi *tipi)
+{
+    if (tipi->unblock_id > 0) {
+        g_source_remove(tipi->unblock_id);
+        tipi->unblock_id = 0;
     }
 }
 
@@ -147,6 +163,7 @@ void tipi_free(Tipi *tipi)
     tipi->callbacks.reconnecting = NULL;    /* Nobody to tell any more */
     cancel_reconnect(tipi);
     cancel_alone_check(tipi);
+    cancel_unblock(tipi);
     g_free(tipi);
 }
 
@@ -321,6 +338,9 @@ void tipi_link_closed(Tipi *tipi, bool left)
     if (left)
         tipi->relinked = !tipi->in_case;
     reset_session(tipi);
+    /* The link is what blocked the other device */
+    tipi->blocked = false;
+    cancel_unblock(tipi);
     if (!dropped || tipi->reconnect_id > 0)
         return;
 
@@ -330,7 +350,33 @@ void tipi_link_closed(Tipi *tipi, bool left)
     set_reconnecting(tipi, true);
 }
 
+static gboolean on_unblock(gpointer user_data)
+{
+    Tipi *tipi = user_data;
+    if (tipi->callbacks.playing != NULL && tipi->callbacks.playing(tipi->user_data))
+        return G_SOURCE_CONTINUE;
+
+    tipi->unblock_id = 0;
+    tipi->blocked = false;
+    g_message("Another device wanted the AirPods during the recording: reconnecting so that "
+              "it gets their sound");
+    tipi->callbacks.relink(tipi->user_data);
+    return G_SOURCE_REMOVE;
+}
+
 void tipi_set_recording(Tipi *tipi, bool recording)
 {
     tipi->recording = recording;
+    cancel_unblock(tipi);
+    if (!recording && tipi->blocked)
+        tipi->unblock_id = g_timeout_add(TIPI_UNBLOCK_MS, on_unblock, tipi);
+}
+
+void tipi_mic_wanted(Tipi *tipi)
+{
+    if (!tipi->recording || tipi->blocked)
+        return;
+    g_message("Another device wants the AirPods while they record: reconnecting them "
+              "once the recording is over");
+    tipi->blocked = true;
 }

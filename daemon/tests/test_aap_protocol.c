@@ -214,8 +214,15 @@ static void test_mic_audio(void)
         frames++;
     g_assert_cmpint(frames, ==, MIC_FIXTURE_FRAMES - 1);
 
-    g_assert_cmpint(aap_parse_packet(AAP_PKT_MIC_STOP, AAP_MIC_STOP_SIZE, &p), ==,
-                    AAP_PARSE_UNKNOWN_OPCODE);
+    /* An iPhone wanted the AirPods (2026-12-22), then their answer to our
+     * MIC_STOP */
+    const uint8_t wanted[] = { 0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00,
+                               0x02, 0x00, 0x03, 0x01 };
+    const uint8_t stopped[] = { 0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00,
+                                0x02, 0x00, 0x04, 0x01 };
+    g_assert_cmpint(PARSE(wanted, &p), ==, AAP_PARSE_OK);
+    g_assert_cmpint(p.type, ==, AAP_PKT_TYPE_MIC_WANTED);
+    g_assert_cmpint(PARSE(stopped, &p), ==, AAP_PARSE_UNKNOWN_OPCODE);
 }
 
 /* Stem presses, once reported in place of the AirPods' own action:
