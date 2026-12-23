@@ -74,6 +74,14 @@ static const uint8_t ELD_ASC[] = { 0xF8, 0xE6, 0x30, 0x00 };
 #define HD_MIC_KEEP_MS 15000
 #endif
 
+/* A link leaving our source */
+typedef struct {
+    HdMic *mic;
+    struct pw_proxy *proxy;
+    struct spa_hook listener;
+    bool active;
+} HdMicLink;
+
 struct HdMic {
     HdMicCallbacks callbacks;
     void *user_data;
@@ -100,7 +108,8 @@ struct HdMic {
     guint unmute_id;        /* Unmuting once the call is over */
     guint close_id;         /* Closing the source kept after the AirPods left */
 
-    GHashTable *links;      /* Links leaving our source (ids) */
+    GHashTable *links;      /* Links leaving our source: id -> HdMicLink */
+    unsigned active_links;  /* Those an application records through */
     bool capturing;
     bool muted;             /* The source's mute, whoever set it */
 
@@ -295,6 +304,53 @@ static const struct pw_stream_events stream_events = {
     .process = on_process,
 };
 
+static gboolean stop_cb(gpointer user_data)
+{
+    HdMic *mic = user_data;
+    mic->stop_id = 0;
+    if (mic->active_links == 0) {
+        stop_capture(mic);
+        update(mic);   /* Kept for it after the AirPods left: no more */
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void link_set_active(HdMicLink *link, bool active)
+{
+    HdMic *mic = link->mic;
+    if (link->active == active)
+        return;
+    link->active = active;
+    if (active) {
+        mic->active_links++;
+        cancel_stop(mic);
+        if (!mic->capturing)
+            start_capture(mic);
+    } else if (--mic->active_links == 0 && mic->stop_id == 0) {
+        mic->stop_id = g_timeout_add(HD_MIC_STOP_DELAY_MS, stop_cb, mic);
+    }
+}
+
+/* A filter (HushMic) stays linked while nothing records from
+ * it: its link is then paused, and the AirPods' stream must not run */
+static void on_link_info(void *data, const struct pw_link_info *info)
+{
+    link_set_active(data, info->state == PW_LINK_STATE_ACTIVE);
+}
+
+static const struct pw_link_events link_events = {
+    PW_VERSION_LINK_EVENTS,
+    .info = on_link_info,
+};
+
+static void link_free(gpointer data)
+{
+    HdMicLink *link = data;
+    spa_hook_remove(&link->listener);
+    pw_proxy_destroy(link->proxy);
+    g_free(link);
+}
+
 static void on_global(void *data, uint32_t id, uint32_t permissions, const char *type,
                       uint32_t version, const struct spa_dict *props)
 {
@@ -306,29 +362,24 @@ static void on_global(void *data, uint32_t id, uint32_t permissions, const char 
     const char *output = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
     if (output == NULL || strtoul(output, NULL, 10) != pw_stream_get_node_id(mic->stream))
         return;
-    g_hash_table_add(mic->links, GUINT_TO_POINTER(id));
-    cancel_stop(mic);
-    if (!mic->capturing)
-        start_capture(mic);
-}
-
-static gboolean stop_cb(gpointer user_data)
-{
-    HdMic *mic = user_data;
-    mic->stop_id = 0;
-    if (g_hash_table_size(mic->links) == 0) {
-        stop_capture(mic);
-        update(mic);   /* Kept for it after the AirPods left: no more */
-    }
-    return G_SOURCE_REMOVE;
+    struct pw_proxy *proxy = pw_registry_bind(mic->registry, id, type, PW_VERSION_LINK, 0);
+    if (proxy == NULL)
+        return;
+    HdMicLink *link = g_new0(HdMicLink, 1);
+    link->mic = mic;
+    link->proxy = proxy;
+    g_hash_table_replace(mic->links, GUINT_TO_POINTER(id), link);
+    pw_link_add_listener((struct pw_link *)proxy, &link->listener, &link_events, link);
 }
 
 static void on_global_remove(void *data, uint32_t id)
 {
     HdMic *mic = data;
-    if (g_hash_table_remove(mic->links, GUINT_TO_POINTER(id)) &&
-        g_hash_table_size(mic->links) == 0 && mic->stop_id == 0)
-        mic->stop_id = g_timeout_add(HD_MIC_STOP_DELAY_MS, stop_cb, mic);
+    HdMicLink *link = g_hash_table_lookup(mic->links, GUINT_TO_POINTER(id));
+    if (link == NULL)
+        return;
+    link_set_active(link, false);
+    g_hash_table_remove(mic->links, GUINT_TO_POINTER(id));
 }
 
 static const struct pw_registry_events registry_events = {
@@ -382,6 +433,7 @@ static void pipewire_close(HdMic *mic)
         set_muted(mic, false);
     cancel_unmute(mic);
     g_hash_table_remove_all(mic->links);
+    mic->active_links = 0;
     if (mic->stream != NULL) {
         pw_stream_destroy(mic->stream);
         mic->stream = NULL;
@@ -523,7 +575,7 @@ HdMic *hd_mic_new(const HdMicCallbacks *callbacks, void *user_data)
     HdMic *mic = g_new0(HdMic, 1);
     mic->callbacks = *callbacks;
     mic->user_data = user_data;
-    mic->links = g_hash_table_new(NULL, NULL);
+    mic->links = g_hash_table_new_full(NULL, NULL, NULL, link_free);
     mic->description = g_strdup("AirPods (HD)");
 
     if (!open_decoder(mic)) {

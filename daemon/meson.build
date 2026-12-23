@@ -97,6 +97,7 @@ if hd_mic_deps.length() > 0
         files('tests/test_hd_mic.c', 'src/hd_mic.c', 'src/aap_protocol.c'),
         include_directories: include_directories('src'),
         dependencies: [glib_dep, m_dep, hd_mic_deps],
+        c_args: ['-DHD_MIC_STOP_DELAY_MS=200'],
     )
     test('hd-mic', test_hd_mic)
 endif
